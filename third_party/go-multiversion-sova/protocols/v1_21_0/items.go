@@ -30,7 +30,39 @@ func marshalItemDescriptorCount(io *wireIO, value *protocol.ItemDescriptorCount)
 			if networkID != 0 {
 				io.Int16(&metadata)
 			}
-			value.Descriptor = &protocol.DefaultItemDescriptor{MetadataValue: int32(metadata)}
+			// ★ The 685 wire identifies a recipe ingredient by NETWORK ID here, while a
+			// 1.26.60 descriptor carries a NAME. This branch used to read the id and throw
+			// it away, leaving every DefaultItemDescriptor with Name == "".
+			//
+			// Measured 2026-11-25 (1.21.0 host → 1.26.60 client): the host sent 2639 recipes
+			// (1002 shaped / 1083 shapeless / 320 user-data) but every input descriptor
+			// arrived nameless. The client had no item to bind them to, so:
+			//   • the recipe book showed an empty "All recipes" list, and
+			//   • a nameless 2x2 recipe ("minecraft:WorkBench_recipeId_from_oak", output
+			//     nid=58 = crafting table) matched an EMPTY grid — the output slot offered a
+			//     crafting table with nothing placed, and putting a log in made it vanish.
+			// That is exactly the reported symptom, and it is an H->C bug: the recipes were
+			// delivered, they were just unusable.
+			// ★ TargetIdentifier, NOT NativeIdentifier. `networkID` was just read off
+			// the 685 wire, so it indexes the HISTORICAL table (targetNames). The
+			// native table is the 2225 semantic domain, and its IDs sit a few slots
+			// away from 685's, so NativeIdentifier silently returned a NEARBY item's
+			// name instead of failing. Measured 2026-11-26 on the live host: the
+			// torch recipe's stick ingredient arrived as minecraft:golden_pickaxe,
+			// charcoal as minecraft:iron_sword, redstone as minecraft:jungle_boat —
+			// which is why a recipe matched but its grid looked wrong.
+			var name string
+			if io.runtime != nil {
+				if items := io.runtime.currentItemMapper(); items != nil {
+					if resolved, ok := items.TargetIdentifier(int32(networkID)); ok {
+						name = resolved
+						if semantic, ok := items.TargetSemanticIdentifier(name); ok {
+							name = semantic
+						}
+					}
+				}
+			}
+			value.Descriptor = &protocol.DefaultItemDescriptor{Name: name, MetadataValue: int32(metadata)}
 		case itemDescriptorMoLang:
 			var expression string
 			var version uint8

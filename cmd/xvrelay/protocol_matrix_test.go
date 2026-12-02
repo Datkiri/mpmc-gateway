@@ -124,8 +124,19 @@ func TestProtocolCompatibilityMatrix(t *testing.T) {
 						return fmt.Errorf("payload %d -> %d bytes", len(pk.RawPayload), len(x.RawPayload))
 					}
 					if request {
-						if limit, ok := x.SubChunkLimit.Value(); !ok || limit != 9 {
-							return fmt.Errorf("request limit changed: %v", x.SubChunkLimit)
+						want := int32(9)
+						if hostID == 1001 && clientID != 1001 {
+							// ★ The 1001 codec encodes request mode with the
+							// 0xFFFFFFFE sentinel in SubChunkCount. On the way back
+							// out, the relay normalises the host's highest sub-chunk
+							// INDEX into the COUNT a modern client expects by adding
+							// one — a measured terrain fix (58/58 chunks were one
+							// sub-chunk short before it). See normaliseSubChunkLimit.
+							// Other codecs keep SubChunkCount=0 and pass 9 through.
+							want = 10
+						}
+						if limit, ok := x.SubChunkLimit.Value(); !ok || limit != want {
+							return fmt.Errorf("request limit changed: %v, want %d", x.SubChunkLimit, want)
 						}
 					}
 					return nil

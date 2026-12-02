@@ -427,6 +427,40 @@ computes `StateHash(name, properties)` and rejects collisions. Protocol `2169` s
 block schema; a test asserts the full typed-state set matches the pinned `2169` snapshot rather
 than reusing the `2168` codec.
 
+### Chunk request mode: `SubChunkLimit` is off by one across the version boundary
+
+A request-mode `LevelChunk` (sentinel `SubChunkCount = 0xFFFFFFFE` / `0xFFFFFFFF`) carries a
+single 16-bit number that means **different things** on the two sides of the relay:
+
+| Side | Field | Meaning |
+|---|---|---|
+| 1.21.0 host (685) | `uint16` after the sentinel | **highest sub-chunk index** the host has data for, counted from the world's bottom sub-chunk (0-based) |
+| 1.26.60 client (2225) | `Optional[int32]` (`level_chunk.go:15-17`) | **number of sub-chunks the client will request** in request mode |
+
+The client fetches exactly that many sub-chunks starting at the bottom, so forwarding the host's
+value verbatim makes it stop **one sub-chunk short** — and that missing sub-chunk is always the one
+holding the column's topmost block. The client then renders the world one layer lower, without its
+grass/snow surface, standing on the top face of the last sub-chunk it received.
+
+Measured twice, on 2026-11-25:
+
+- **The client's own requests** mirror the value exactly: `limit=8 → offsets y -4..+3`,
+  `limit=9 → -4..+4`, `limit=10 → -4..+5`.
+- **The world itself** (`testforblock` at `y = 16*limit - 64`, the first block the client did *not*
+  receive): **58 of 58** chunks the relay served had a solid block there — Stone / Dirt / Top Snow /
+  Packed Ice / Water — and none was solid one sub-chunk higher. Every chunk was short by exactly
+  one, across `limit` 7/8/9/10/11. (`D:\tmp\probe_limits.py`)
+
+Chunks whose surface sits high inside the lost sub-chunk lose visible terrain, while chunks where the
+surface is the only block in it lose ~1 block and look almost right — the "some places load, some
+don't" symptom. Breaking a block made the spot appear because the resulting `UpdateBlock` put
+geometry back into a chunk the client considered complete.
+
+The relay therefore sends `hostLimit + 1`, clamped to the dimension's full column
+(overworld 24, nether 8, end 16) and falling back to the full column for the "no limit" sentinel.
+See `normaliseSubChunkLimit` in `cmd/xvrelay/main.go`; `subchunk_limit_test.go` pins every branch.
+Do **not** "simplify" this back to forwarding the host value — re-run the world probe first.
+
 ## Flags
 
 | Flag | Default | Meaning |

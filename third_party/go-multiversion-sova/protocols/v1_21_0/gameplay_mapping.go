@@ -54,7 +54,7 @@ func (p Protocol) convertGameplayFromLatest(pk packet.Packet, conn *minecraft.Co
 		if items == nil {
 			return nil
 		}
-		return []packet.Packet{mapCraftingData(current, items, p.runtime.blocks)}
+		return []packet.Packet{mapCraftingData(current, items, p.runtime.blocks, toTarget)}
 	case *packet.AddPlayer:
 		cloned := *current
 		if mapped, ok := mapItemInstance(current.HeldItem, items, p.runtime.blocks, toTarget); ok {
@@ -202,6 +202,51 @@ func (p Protocol) convertGameplayToLatest(pk packet.Packet, conn *minecraft.Conn
 			return nil
 		}
 		return []packet.Packet{mapped}
+	case *packet.CraftingData:
+		// ★ The H→C half of the recipe item translation. The 685 wire reader turns
+		// recipe INGREDIENTS into names but leaves recipe RESULTS as 685 runtime IDs
+		// (marshalItem decodes ItemStack.NetworkID verbatim), so without this case a
+		// 1.26.60 client read every recipe result as a different valid item. See the
+		// measurement table in mapCraftingData.
+		if items == nil {
+			return []packet.Packet{pk}
+		}
+		// ★ Calibrate BEFORE mapping: this packet is the only dense source of
+		// (name, runtime ID) pairs the host ever sends, so it is also the moment
+		// the vendored table can be checked against the host that is running.
+		// See calibrate.go for the measurement that made this necessary.
+		p.runtime.calibrateFromCraftingData(current)
+		if calibrated := p.runtime.currentItemMapper(); calibrated != nil {
+			items = calibrated
+		}
+		return []packet.Packet{mapCraftingData(current, items, p.runtime.blocks, toNative)}
+	case *packet.CreativeContent:
+		// Same gap as CraftingData, and the same failure mode. marshalCreativeContent
+		// decodes every entry through legacy.Item() — i.e. marshalItem, which does not
+		// translate — so the flat 685 creative list arrived with 685 runtime IDs.
+		//
+		// ★ This is what actually broke the creative screen, and it broke it in TWO
+		// places at once: (a) the client resolved each ID to a nearby-but-wrong item,
+		// and (b) fillCreativeGroups resolves GroupIndex against the 2225-era
+		// blocktranslate.Creative() snapshot, so it bucketed every item into a tab by
+		// looking up a 685 ID in a 2225 index. Items landed in wrong categories, which
+		// reads to the player as "the creative screen is empty / has nothing useful".
+		if items == nil {
+			return []packet.Packet{pk}
+		}
+		cloned := *current
+		cloned.Items = make([]protocol.CreativeItem, 0, len(current.Items))
+		for _, item := range current.Items {
+			mapped, ok := mapItemStack(item.Item, items, p.runtime.blocks, toNative)
+			if !ok {
+				continue
+			}
+			item.Item = mapped
+			cloned.Items = append(cloned.Items, item)
+		}
+		// Groups are preserved: fillCreativeGroups fills them for hosts that have
+		// none, and a host that already speaks groups must keep its own table.
+		return []packet.Packet{&cloned}
 	case *packet.PlayerAuthInput:
 		mapped, ok := mapPlayerAuthInput(current, items, p.runtime.blocks, toNative)
 		if !ok {

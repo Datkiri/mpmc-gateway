@@ -47,6 +47,7 @@ var packetMarshals = map[uint32]packetMarshal{
 	packet.IDInventoryTransaction:         marshalInventoryTransactionPacket,
 	packet.IDInteract:                     marshalInteract,
 	packet.IDItemRegistry:                 marshalItemRegistry685,
+	packet.IDItemStackRequest:             marshalItemStackRequestPacket,
 	packet.IDItemStackResponse:            marshalItemStackResponsePacket,
 	packet.IDJigsawStructureData:          marshalJigsawStructureData685,
 	packet.IDLevelChunk:                   marshalLevelChunk,

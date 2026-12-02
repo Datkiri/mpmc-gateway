@@ -8,9 +8,13 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
+	"github.com/go-gl/mathgl/mgl32"
 	"github.com/sandertv/gophertunnel/minecraft"
 	"github.com/sandertv/gophertunnel/minecraft/nbt"
 	"github.com/sandertv/gophertunnel/minecraft/protocol"
@@ -393,4 +397,354 @@ func verifyPacket(pk packet.Packet, proto minecraft.Protocol) bool {
 		return false
 	}
 	return true
+}
+
+// ── Movement audit (C→H PlayerAuthInput) ────────────────────────────────────────
+//
+// Reported symptom, 2026-11-25: "pressing forward normally shows no movement; pressing
+// forward AND jump does show movement."
+//
+// The 685 codec is structurally faithful to 2225 for every field that matters here —
+// Pitch/Yaw/Position/MoveVector/HeadYaw/InputMode/PlayMode/InteractionModel/Tick/Delta
+// are written in the same order, and the conditional item/block-action blocks are gated
+// on the same flags (34/35/36/45, all inside the mask). So the suspicion is NOT field
+// order. It is either (a) the input flags above index 52, which marshalInputFlags685
+// drops, or (b) the client genuinely reporting a zero MoveVector and relying on a field
+// 1.21.0 does not have.
+//
+// auditAuthInput dumps the client's own decoded view of every tick, so the two cases can
+// be told apart from ONE walk-without-jump and ONE walk-with-jump. Flags that the 685
+// mask drops are suffixed '!' because they are the ones the host never learns about.
+
+// authInputLogged caps the dump so a long session cannot fill the disk. 20000 ticks is
+// ~16 minutes of play at 20/s, so a test can never run out of budget mid-walk.
+var authInputLogged atomic.Int64
+
+const authInputLogCap = 20000
+
+// authFlagNames names the flags that matter for movement, plus EVERY flag above
+// InputFlagDownRight (52) — exactly the set marshalInputFlags685 cannot carry.
+var authFlagNames = map[int]string{
+	0: "Ascend", 1: "Descend", 2: "NorthJump", 3: "JumpDown", 4: "SprintDown",
+	5: "ChangeHeight", 6: "Jumping", 7: "AutoJumpInWater", 8: "Sneaking", 9: "SneakDown",
+	10: "Up", 11: "Down", 12: "Left", 13: "Right", 14: "UpLeft", 15: "UpRight",
+	16: "WantUp", 17: "WantDown", 18: "WantDownSlow", 19: "WantUpSlow", 20: "Sprinting",
+	23: "SneakToggleDown", 24: "PersistSneak",
+	25: "StartSprinting", 26: "StopSprinting", 27: "StartSneaking", 28: "StopSneaking",
+	29: "StartSwimming", 30: "StopSwimming", 31: "StartJumping",
+	32: "StartGliding", 33: "StopGliding",
+	34: "PerformItemInteraction", 35: "PerformBlockActions", 36: "PerformItemStackRequest",
+	37: "HandledTeleport", 40: "StartCrawling", 41: "StopCrawling",
+	42: "StartFlying", 43: "StopFlying", 44: "ClientAckServerData",
+	45: "ClientPredictedVehicle", 49: "HorizontalCollision", 50: "VerticalCollision",
+	// ── dropped by the 685 53-bit mask ──
+	53: "StartUsingItem!", 54: "CameraRelativeMovement!", 55: "RotControlledByMoveDir!",
+	56: "StartSpinAttack!", 57: "StopSpinAttack!", 58: "IsHotbarTouchOnly!",
+	59: "JumpReleasedRaw!", 60: "JumpPressedRaw!", 61: "JumpCurrentRaw!",
+	62: "SneakReleasedRaw!", 63: "SneakPressedRaw!", 64: "SneakCurrentRaw!",
+	65: "InternalUpdate!",
+}
+
+// authFlagList renders the set flags of an InputFlags value as one space-separated string.
+func authFlagList(f protocol.InputFlags) string {
+	var b strings.Builder
+	for i := 0; i < f.Len(); i++ {
+		if !f.Load(i) {
+			continue
+		}
+		name, ok := authFlagNames[i]
+		if !ok {
+			name = "f" + strconv.Itoa(i)
+		}
+		if b.Len() > 0 {
+			b.WriteByte(' ')
+		}
+		b.WriteString(name)
+	}
+	return b.String()
+}
+
+func vec2s(v mgl32.Vec2) string { return fmt.Sprintf("%.3f %.3f", v[0], v[1]) }
+func vec3s(v mgl32.Vec3) string { return fmt.Sprintf("%.3f %.3f %.3f", v[0], v[1], v[2]) }
+
+// auditAuthInput logs one client PlayerAuthInput tick.
+// nestedReqLogged counts stack requests that arrived NESTED inside PlayerAuthInput rather
+// than as a standalone ItemStackRequest packet. The two carriers use different marshal
+// paths in the adapter, so knowing which one the client picked decides which code path a
+// crafting bug lives in.
+var nestedReqLogged atomic.Int64
+
+func auditAuthInput(pk *packet.PlayerAuthInput) {
+	n := authInputLogged.Add(1)
+	if n > authInputLogCap {
+		return
+	}
+	slog.Info("xvrelay: AUDIT authinput",
+		"n", n,
+		"pos", vec3s(pk.Position),
+		"mv", vec2s(pk.MoveVector),
+		"amv", vec2s(pk.AnalogueMoveVector),
+		"raw", vec2s(pk.RawMoveVector),
+		"delta", vec3s(pk.Delta),
+		"tick", pk.Tick,
+		"im", pk.InputMode, "pm", pk.PlayMode,
+		"flags", authFlagList(pk.InputData))
+
+	if req, ok := pk.ItemStackRequest.Value(); ok {
+		if m := nestedReqLogged.Add(1); m <= 80 {
+			slog.Info("xvrelay: AUDIT stack request NESTED in authinput (C->H)",
+				"n", m, "tick", pk.Tick, "requests", stackRequestActions(req))
+		}
+	}
+}
+
+// auditRespawn logs a host Respawn, because a Respawn silently teleports the client back to
+// the world spawn — which looks exactly like "walking does not move me".
+func auditRespawn(pk *packet.Respawn) {
+	if !auditKey("respawn") {
+		return
+	}
+	slog.Info("xvrelay: AUDIT respawn (H->C)",
+		"pos", vec3s(pk.Position), "state", pk.State,
+		"runtimeID", pk.EntityRuntimeID)
+}
+
+// auditAbilities logs the player's ability layers once. A zero WalkSpeed in the base layer
+// makes the client refuse to walk while leaving the jump impulse intact — the exact shape of
+// "walking does not move me, walking + jumping does".
+func auditAbilities(pk *packet.UpdateAbilities) {
+	if !auditKey("abilities") {
+		return
+	}
+	layers := make([]string, 0, len(pk.AbilityData.Layers))
+	for _, l := range pk.AbilityData.Layers {
+		layers = append(layers, fmt.Sprintf("type=%d walk=%.4f fly=%.4f vfly=%.4f abilities=%#x values=%#x",
+			l.Type, l.WalkSpeed, l.FlySpeed, l.VerticalFlySpeed, l.Abilities, l.Values))
+	}
+	slog.Info("xvrelay: AUDIT abilities (H->C)",
+		"uid", pk.AbilityData.EntityUniqueID,
+		"layers", strings.Join(layers, " | "))
+}
+
+// auditStartGame logs the spawn position the host placed the player at, so a player spawned
+// inside a block (which blocks walking but not jumping) can be spotted immediately.
+func auditStartGame(pk *packet.StartGame) {
+	if !auditKey("startgame") {
+		return
+	}
+	slog.Info("xvrelay: AUDIT startgame (H->C)",
+		"pos", vec3s(pk.PlayerPosition),
+		"gamemode", pk.PlayerGameMode,
+		"worldSpawn", fmt.Sprintf("[%d %d %d]", pk.WorldSpawn[0], pk.WorldSpawn[1], pk.WorldSpawn[2]),
+		"rewind", pk.PlayerMovementSettings.RewindHistorySize,
+		"saBlockBreaking", pk.PlayerMovementSettings.ServerAuthoritativeBlockBreaking)
+}
+
+// movementAttrLogged throttles the minecraft:movement dump.
+var movementAttrLogged atomic.Int64
+
+// auditMovementAttr logs every UpdateAttributes entry carrying minecraft:movement, with the
+// DefaultMin/DefaultMax range the client will actually receive. A DefaultMax below Value is
+// what makes a modern client resolve movementSpeed to 0 — see marshalUpdateAttributes685.
+func auditMovementAttr(pk *packet.UpdateAttributes) {
+	for _, a := range pk.Attributes {
+		if a.Name != "minecraft:movement" {
+			continue
+		}
+		n := movementAttrLogged.Add(1)
+		if n > 40 {
+			return
+		}
+		slog.Info("xvrelay: AUDIT movement attr (H->C)",
+			"n", n, "runtimeID", pk.EntityRuntimeID,
+			"value", a.Value, "min", a.Min, "max", a.Max,
+			"default", a.Default, "defaultMin", a.DefaultMin, "defaultMax", a.DefaultMax)
+	}
+}
+
+// ── Crafting audit ──────────────────────────────────────────────────────────────
+//
+// Reported symptom, 2026-11-25: "lỗi chế tạo". Crafting is a handshake that can break in
+// four places which all look the same in game: the client never sends a request, the
+// request arrives unparseable (wire layout), the host rejects it (Status != 0), or the
+// host accepts but the client reverts the result. These two hooks separate them.
+//
+// Root cause found in this session: IDItemStackRequest was missing from the 685
+// packetMarshals map, so the packet was encoded with the 1.26.60 layout, which carries an
+// extra NumberOfCrafts byte that 1.21.0 does not read. See marshalItemStackRequestPacket.
+
+var (
+	craftReqLogged atomic.Int64
+	craftResLogged atomic.Int64
+)
+
+// auditStackRequest logs the crafting requests the client sends towards the host.
+// descriptorName renders an ItemDescriptor as something readable. Recipe filtering happens by
+// NAME for inputs, so the name is the field that decides whether a recipe survives.
+func descriptorName(d protocol.ItemDescriptor) string {
+	switch v := d.(type) {
+	case *protocol.DefaultItemDescriptor:
+		return v.Name
+	case *protocol.ItemTagItemDescriptor:
+		return "tag:" + v.Tag
+	case *protocol.MoLangItemDescriptor:
+		return "molang:" + v.Expression
+	case *protocol.InvalidItemDescriptor:
+		return fmt.Sprintf("invalid:%+v", *v)
+	case nil:
+		return "<nil>"
+	default:
+		return fmt.Sprintf("%T", d)
+	}
+}
+
+func recipeSummary(r protocol.ShapedRecipe) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "shaped id=%q %dx%d nid=%d in=[", r.RecipeID, r.Width, r.Height, r.RecipeNetworkID)
+	for _, in := range r.Input {
+		fmt.Fprintf(&b, "%s x%d ", descriptorName(in.Descriptor), in.Count)
+	}
+	b.WriteString("] out=[")
+	for _, out := range r.Output {
+		fmt.Fprintf(&b, "nid=%d x%d ", out.ItemType.NetworkID, out.Count)
+	}
+	b.WriteString("]")
+	return b.String()
+}
+
+func shapelessSummary(r protocol.ShapelessRecipe) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "shapeless id=%q nid=%d in=[", r.RecipeID, r.RecipeNetworkID)
+	for _, in := range r.Input {
+		fmt.Fprintf(&b, "%s x%d ", descriptorName(in.Descriptor), in.Count)
+	}
+	b.WriteString("] out=[")
+	for _, out := range r.Output {
+		fmt.Fprintf(&b, "nid=%d x%d ", out.ItemType.NetworkID, out.Count)
+	}
+	b.WriteString("]")
+	return b.String()
+}
+
+// craftProbeID is the recipe the client kept asking for in the 18:56 session. Logging that one
+// recipe by name turns "the host says the grid does not match" into "the host thinks id 144 is
+// <recipe>", which is the fact needed to tell a numbering problem from a grid problem.
+const craftProbeID = 144
+
+// auditCraftingData counts what actually reaches the client. "The crafting menu has no
+// recipes at all" is a H->C problem: if every family is empty here, the adapter's
+// mapCraftingData filter dropped them all and the client has nothing to click.
+func auditCraftingData(pk *packet.CraftingData) {
+	total := len(pk.ShapedRecipes) + len(pk.ShapelessRecipes) + len(pk.MultiRecipes) +
+		len(pk.UserDataShapelessRecipes) + len(pk.SmithingTransformRecipes) +
+		len(pk.SmithingTrimRecipes) + len(pk.PotionRecipes)
+	slog.Info("xvrelay: AUDIT crafting data (H->C)",
+		"shaped", len(pk.ShapedRecipes),
+		"shapeless", len(pk.ShapelessRecipes),
+		"multi", len(pk.MultiRecipes),
+		"userData", len(pk.UserDataShapelessRecipes),
+		"shapedChem", len(pk.ShapedChemistryRecipes),
+		"shapelessChem", len(pk.ShapelessChemistryRecipes),
+		"smithingTransform", len(pk.SmithingTransformRecipes),
+		"smithingTrim", len(pk.SmithingTrimRecipes),
+		"potion", len(pk.PotionRecipes),
+		"potionContainer", len(pk.PotionContainerChangeRecipes),
+		"materialReducers", len(pk.MaterialReducers),
+		"clear", pk.ClearRecipes,
+		"total", total)
+
+	// Show the numbering so a renumbering bug is visible at a glance.
+	lo, hi := uint32(0), uint32(0)
+	for i, r := range pk.ShapedRecipes {
+		if i == 0 || r.RecipeNetworkID < lo {
+			lo = r.RecipeNetworkID
+		}
+		if r.RecipeNetworkID > hi {
+			hi = r.RecipeNetworkID
+		}
+	}
+	for _, r := range pk.ShapelessRecipes {
+		if lo == 0 || r.RecipeNetworkID < lo {
+			lo = r.RecipeNetworkID
+		}
+		if r.RecipeNetworkID > hi {
+			hi = r.RecipeNetworkID
+		}
+	}
+	slog.Info("xvrelay: AUDIT crafting network id range (H->C)", "min", lo, "max", hi)
+
+	for _, r := range pk.ShapedRecipes {
+		if r.RecipeNetworkID == craftProbeID {
+			slog.Info("xvrelay: AUDIT crafting probe recipe (H->C)", "nid", craftProbeID, "recipe", recipeSummary(r))
+		}
+	}
+	for _, r := range pk.ShapelessRecipes {
+		if r.RecipeNetworkID == craftProbeID {
+			slog.Info("xvrelay: AUDIT crafting probe recipe (H->C)", "nid", craftProbeID, "recipe", shapelessSummary(r))
+		}
+	}
+}
+
+// stackRequestActions renders the actions of one request so the log shows WHAT the client
+// asked for, not merely that something arrived. A wrong-but-parseable action (e.g. a
+// CraftRecipe arriving as BeaconPayment) shows up here immediately.
+func stackRequestActions(req protocol.ItemStackRequest) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "[req=%d actions=%d", req.RequestID, len(req.Actions))
+	for _, a := range req.Actions {
+		switch v := a.(type) {
+		case *protocol.CraftRecipeStackRequestAction:
+			fmt.Fprintf(&b, " CraftRecipe(id=%d n=%d)", v.RecipeNetworkID, v.NumberOfCrafts)
+		case *protocol.AutoCraftRecipeStackRequestAction:
+			fmt.Fprintf(&b, " AutoCraft(id=%d n=%d)", v.RecipeNetworkID, v.NumberOfCrafts)
+		case *protocol.CraftCreativeStackRequestAction:
+			fmt.Fprintf(&b, " CraftCreative(id=%d n=%d)", v.CreativeItemNetworkID, v.NumberOfCrafts)
+		case *protocol.CraftRecipeOptionalStackRequestAction:
+			fmt.Fprintf(&b, " CraftOptional(id=%d filter=%d)", v.RecipeNetworkID, v.FilterStringIndex)
+		case *protocol.CraftGrindstoneRecipeStackRequestAction:
+			fmt.Fprintf(&b, " CraftGrindstone(id=%d n=%d)", v.RecipeNetworkID, v.NumberOfCrafts)
+		case *protocol.TakeStackRequestAction:
+			fmt.Fprintf(&b, " Take(n=%d)", v.Count)
+		case *protocol.PlaceStackRequestAction:
+			fmt.Fprintf(&b, " Place(n=%d)", v.Count)
+		default:
+			fmt.Fprintf(&b, " %T", a)
+		}
+	}
+	b.WriteString("]")
+	return b.String()
+}
+
+func auditStackRequest(pk *packet.ItemStackRequest) {
+	n := craftReqLogged.Add(1)
+	if n > 80 {
+		return
+	}
+	var b strings.Builder
+	for _, req := range pk.Requests {
+		b.WriteString(stackRequestActions(req))
+		b.WriteString(" ")
+	}
+	slog.Info("xvrelay: AUDIT stack request (C->H)", "n", n, "requests", b.String())
+}
+
+// auditStackResponse logs the host's verdict: Status 0 is OK, anything else means the host
+// rejected the request and the client reverts it — the visible crafting failure.
+func auditStackResponse(pk *packet.ItemStackResponse) {
+	n := craftResLogged.Add(1)
+	if n > 80 {
+		return
+	}
+	var b strings.Builder
+	for _, r := range pk.Responses {
+		fmt.Fprintf(&b, "[req=%d status=%d", r.RequestID, r.Status)
+		for _, c := range r.ContainerInfo {
+			fmt.Fprintf(&b, " ctr=%d", c.Container.ContainerID)
+			for _, s := range c.SlotInfo {
+				fmt.Fprintf(&b, " s%d=%d(nid=%d)", s.Slot, s.Count, s.StackNetworkID)
+			}
+		}
+		b.WriteString("] ")
+	}
+	slog.Info("xvrelay: AUDIT stack response (H->C)", "n", n, "responses", b.String())
 }

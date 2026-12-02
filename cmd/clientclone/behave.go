@@ -9,6 +9,7 @@ package main
 
 import (
 	"bedrock-cross-version-relay/internal/versioncodec"
+
 	"context"
 	"encoding/json"
 	"errors"
@@ -103,6 +104,10 @@ type session struct {
 	codec      minecraft.Protocol
 	gd         minecraft.GameData
 	errCounter *errorCounter
+	// identity is the UUID claimed in the login chain. It is also the UUID a
+	// CommandOrigin of type player must carry: BDS resolves the origin through
+	// it, so a random per-command UUID cannot be resolved back to the player.
+	identity uuid.UUID
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -128,6 +133,17 @@ type session struct {
 	sprinting   bool
 	hotbarSlot  byte
 	pendingChat []string
+	// pendingStackReq is an ItemStackRequest waiting to ride inside the next
+	// PlayerAuthInput. At 2225 the request is an Optional field of PlayerAuthInput
+	// rather than a standalone packet, so this is the faithful modern delivery:
+	// the request shares the tick that carries it.
+	pendingStackReq *packet.ItemStackRequest
+	// pendingItemInteraction is a UseItemTransactionData waiting to ride inside
+	// the next PlayerAuthInput behind InputFlagPerformItemInteraction. This is
+	// how a vanilla client right-clicks a block to open a furnace / anvil /
+	// smithing table / villager trade screen. The relay translates this to the
+	// 685 layout in marshalPlayerInventoryAction.
+	pendingItemInteraction *protocol.UseItemTransactionData
 	// Counters.
 	packets        map[string]uint64
 	packetsTotal   uint64
@@ -165,6 +181,14 @@ type session struct {
 	itemsIndex   itemIndex
 	itemsReady   atomic.Bool
 	itemLogCount int
+
+	// Crafting probe (craft.go): captured recipes, the last inventory snapshot
+	// and the verdicts the server returned for our stack requests.
+	craft craftProbe
+	// Packet violation reports (host rejected one of our packets).
+	violations    uint64
+	lastViolation string
+	// cmdReqID feeds CommandOrigin.RequestID for /command requests.
 }
 
 func newSession(cfg config) *session {
@@ -180,6 +204,7 @@ func newSession(cfg config) *session {
 		sent:       make(map[string]uint64),
 		chunkSeen:  make(map[chunkKey]bool),
 		items:      newItemStats(),
+		craft:      newCraftProbe(),
 		start:      time.Now(),
 		hotbarSlot: 0,
 	}
@@ -246,10 +271,16 @@ func (s *session) join(addr string, direct bool, protoOverride int32, nameOverri
 	if profile.GameVersion == "" {
 		profile.GameVersion = codec.Ver()
 	}
+	// The identity UUID is also the player's command-origin UUID. BDS resolves a
+	// CommandOrigin through it; a random per-command UUID leaves the origin
+	// unresolvable and every command fails as commands.generic.syntax
+	// (measured 2026-11-25).
+	identity := uuid.New()
+	s.identity = identity
 	d := minecraft.Dialer{
 		Protocol:                   codec,
 		ClientData:                 profile,
-		IdentityData:               login.IdentityData{DisplayName: s.name, Identity: uuid.New().String()},
+		IdentityData:               login.IdentityData{DisplayName: s.name, Identity: identity.String()},
 		EnableLegacyAuth:           s.cfg.legacyAuth,
 		DisconnectOnUnknownPackets: false,
 		ErrorLog:                   slog.New(s.errCounter),
@@ -258,9 +289,13 @@ func (s *session) join(addr string, direct bool, protoOverride int32, nameOverri
 	// WritePacket() for outbound ones. Keep a bounded ring so a decode error can
 	// be attributed to the exact packet ID.
 	d.PacketFunc = func(h packet.Header, payload []byte, src, dst net.Addr) {
+		// 96 bytes covers every packet this probe constructs by hand
+		// (CommandRequest is 38, ItemStackRequest is under 40) so the tail
+		// fields — Version, FilterCause — are visible in the trace instead of
+		// being cut off at a fixed 32.
 		n := len(payload)
-		if n > 32 {
-			n = 32
+		if n > 96 {
+			n = 96
 		}
 		raw := append([]byte(nil), payload...)
 		if len(raw) > 65536 {
@@ -394,7 +429,14 @@ func (s *session) readLoop() {
 			s.mu.Lock()
 			s.disconnectReason = reason
 			s.mu.Unlock()
-			fmt.Fprintf(os.Stderr, "clientclone: read stopped: %s\n", reason)
+			// The raw error is printed verbatim: classifyDisconnect() collapses
+			// everything that mentions "context canceled" into client_canceled, and
+			// that label has already been misread once as "the host kicked us".
+			// gophertunnel derives its context from the RakNet conn's (conn.go:239),
+			// and RakNet cancels that with a BARE context.Canceled in
+			// closeImmediately() — so the cause chain, not the label, is the evidence.
+			fmt.Fprintf(os.Stderr, "clientclone: read stopped: %s (raw=%v isCanceled=%v ctxErr=%v)\n",
+				reason, err, errors.Is(err, context.Canceled), s.conn.Context().Err())
 			select {
 			case <-s.dead:
 			default:
@@ -548,18 +590,119 @@ func (s *session) handle(pk packet.Packet) {
 		s.mu.Lock()
 		s.pos, s.onGround = p.Position, p.OnGround
 		s.mu.Unlock()
+	case *packet.CraftingData:
+		s.captureCraftingData(p)
+	case *packet.CreativeContent:
+		s.captureCreativeContent(p)
+	case *packet.InventoryContent:
+		s.captureInventory(p)
+	case *packet.InventorySlot:
+		s.captureInventorySlot(p)
+	case *packet.ItemStackResponse:
+		s.captureStackResponse(p)
+	case *packet.PacketViolationWarning:
+		// The host uses this to tell us it could not parse a packet we sent.
+		// It is the only signal that names the offending packet ID before the
+		// connection is terminated, so surface it loudly.
+		s.mu.Lock()
+		s.violations++
+		s.lastViolation = fmt.Sprintf("type=%d severity=%d packetID=%d ctx=%q",
+			p.Type, p.Severity, p.PacketID, p.ViolationContext)
+		// The offending packet is the last one we wrote, and the connection is
+		// about to die, so print the raw payloads now: without this the bytes
+		// that were rejected are gone before any command can ask for them.
+		//
+		// Match on the ID the host named and on the outbound direction only.
+		// The trace also carries inbound packets, so a plain tail of the last
+		// few entries is dominated by PlayerAuthInput and the warning itself.
+		remote := addrString(s.conn.RemoteAddr())
+		var hits []string
+		for i := len(s.packetTrace) - 1; i >= 0 && len(hits) < 3; i-- {
+			e := s.packetTrace[i]
+			if e.id != uint32(p.PacketID) || e.dst != remote {
+				continue
+			}
+			hits = append(hits, fmt.Sprintf("len=%d hex=%s", e.length, e.hex))
+		}
+		var tail []string
+		for i := len(s.packetTrace) - 1; i >= 0 && len(tail) < 3; i-- {
+			e := s.packetTrace[i]
+			tail = append(tail, fmt.Sprintf("id=%d len=%d", e.id, e.length))
+		}
+		s.mu.Unlock()
+		for i, j := 0, len(tail)-1; i < j; i, j = i+1, j-1 {
+			tail[i], tail[j] = tail[j], tail[i]
+		}
+		fmt.Printf("PACKET_VIOLATION type=%d severity=%d packetID=%d ctx=%q\n",
+			p.Type, p.Severity, p.PacketID, p.ViolationContext)
+		if len(hits) == 0 {
+			fmt.Printf("PACKET_VIOLATION_SENT id=%d not found among traced outbound packets; last=%s\n",
+				p.PacketID, strings.Join(tail, " "))
+		} else {
+			fmt.Printf("PACKET_VIOLATION_SENT id=%d copies=%d newest=%s\n",
+				p.PacketID, len(hits), hits[0])
+		}
+	case *packet.Text:
+		// Server chat and command feedback. Command errors arrive here as
+		// system/translation text, which is the only way to see WHY a /command
+		// was refused.
+		msg := p.Message
+		if p.TextType == packet.TextTypeTranslation && len(p.Parameters) > 0 {
+			msg = p.Message + " " + strings.Join(p.Parameters, " ")
+		}
+		if msg != "" {
+			fmt.Printf("SERVER_TEXT type=%d msg=%q\n", p.TextType, msg)
+		}
+	case *packet.CommandOutput:
+		// The Parameters slice is the interesting part on failure: for
+		// commands.generic.unknown it carries the token BDS could not resolve,
+		// which separates "the line was mangled" from "this origin may not run
+		// that command".
+		var msgs []string
+		for _, m := range p.OutputMessages {
+			msg := m.Message
+			if len(m.Parameters) > 0 {
+				msg += " [" + strings.Join(m.Parameters, ", ") + "]"
+			}
+			msgs = append(msgs, msg)
+		}
+		fmt.Printf("COMMAND_OUTPUT success=%d type=%d msgs=%q\n",
+			p.SuccessCount, p.OutputType, strings.Join(msgs, " | "))
 	}
 }
 
-// inputPacket builds one PlayerAuthInput tick. InputData is present but has no
-// flags set by default: a zero flag count is valid for every protocol, whereas
-// setting newer flag IDs against an older server can trip UnknownEnumOption.
+// inputPacket builds one PlayerAuthInput tick.
+//
+// ★ InputFlagClientAckServerData IS SET on every tick, because a real client sets it on
+// essentially every tick. This harness used to leave InputData completely empty, and that
+// single omission invalidated every crafting measurement made with it:
+//
+//   - BDS queues ItemStackRequests and drains the queue on a tick boundary that the client
+//     has acknowledged. A client that never acks never gets its queue drained, so the host
+//     answers NOTHING — no ItemStackResponse, no Disconnect, no PacketViolationWarning.
+//   - That silence was repeatedly misread as "the host rejects this request's encoding",
+//     which is what produced the long trail of framing/field-width/RequestID sweeps. The
+//     bytes were never the problem; the missing ack was.
+//
+// The one measurement that always contradicted the encoding story is the control Take
+// action, which came back status 0. It was also sent by this harness, so it should have
+// been silent too — which is exactly why the ack hypothesis has to be tested by
+// measurement rather than assumed. -no-ack reproduces the old behaviour.
+//
+// Other flags stay off: a zero flag count is valid for every protocol, whereas setting
+// newer flag IDs against an older server can trip UnknownEnumOption.
 func (s *session) inputPacket() *packet.PlayerAuthInput {
 	s.mu.Lock()
 	s.tick++
 	pitch, yaw, pos, tick := s.pitch, s.yaw, s.pos, s.tick
 	jump, sneak, sprint := s.wantJump, s.sneaking, s.sprinting
 	s.wantJump = false
+	// Take any queued stack request so it rides this tick, exactly as a modern
+	// client does.
+	queued := s.pendingStackReq
+	s.pendingStackReq = nil
+	interaction := s.pendingItemInteraction
+	s.pendingItemInteraction = nil
 	s.mu.Unlock()
 
 	pk := &packet.PlayerAuthInput{
@@ -574,6 +717,9 @@ func (s *session) inputPacket() *packet.PlayerAuthInput {
 		InteractYaw:      yaw,
 		Tick:             tick,
 		InputData:        protocol.NewInputFlags(packet.InputFlagCount),
+	}
+	if !s.cfg.noAck {
+		pk.InputData.Set(packet.InputFlagClientAckServerData)
 	}
 	cy, sy := math.Cos(float64(yaw)), math.Sin(float64(yaw))
 	cp, sp := math.Cos(float64(pitch)), math.Sin(float64(pitch))
@@ -595,7 +741,34 @@ func (s *session) inputPacket() *packet.PlayerAuthInput {
 		}
 		pk.InputData = f
 	}
+	if queued != nil && len(queued.Requests) > 0 {
+		// One request per tick. The modern client attaches the request to the tick
+		// it was produced on and leaves the input flags alone.
+		pk.ItemStackRequest = protocol.Option(queued.Requests[0])
+	}
+	if interaction != nil {
+		pk.InputData.Set(packet.InputFlagPerformItemInteraction)
+		pk.ItemInteractionData = protocol.Option(*interaction)
+	}
 	return pk
+}
+
+// sendStackRequest delivers an ItemStackRequest the way the client's protocol does.
+// At 2225 the request is an Optional field of PlayerAuthInput, so it is queued for the
+// next tick; sending it standalone is what an older client did, and a 1.21.0 host
+// answers the standalone form by closing the connection without a Disconnect packet
+// (measured 2026-11-26: RefProbe3 and RefNest both died ~30 ms after the request).
+func (s *session) sendStackRequest(pk *packet.ItemStackRequest) error {
+	if s.cfg.craftStandalone {
+		return s.send(pk)
+	}
+	s.mu.Lock()
+	s.pendingStackReq = pk
+	s.mu.Unlock()
+	// Give the 20 Hz input loop a tick to carry it, so the caller's next read sees
+	// the response if one is coming.
+	time.Sleep(inputPeriod + 20*time.Millisecond)
+	return nil
 }
 
 func (s *session) inputLoop() {
@@ -710,8 +883,10 @@ func (s *session) stop() {
 
 // snapshot returns the live metric view used by commands and the final report.
 func (s *session) snapshot() map[string]any {
-	// itemSummary takes s.mu itself, so collect it before locking here.
+	// itemSummary and craftSummary take s.mu themselves, so collect them
+	// before locking here.
 	itemSnap := s.itemSummary()
+	craftSnap := s.craftSummary()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	decodeErrors, lastDecodeErr := s.errCounter.snapshot()
@@ -747,6 +922,8 @@ func (s *session) snapshot() map[string]any {
 		"auth_input":         s.authInput,
 		"disconnect_reason":  s.disconnectReason,
 		"error":              s.errorText,
+		"violations":         s.violations,
+		"last_violation":     s.lastViolation,
 	}
 	for k, v := range s.packets {
 		m["packet_"+k] = v
@@ -755,6 +932,9 @@ func (s *session) snapshot() map[string]any {
 		m["sent_"+k] = v
 	}
 	for k, v := range itemSnap {
+		m[k] = v
+	}
+	for k, v := range craftSnap {
 		m[k] = v
 	}
 	if lastDecodeErr != "" {

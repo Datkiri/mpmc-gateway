@@ -227,14 +227,49 @@ func (m *Mapper) Translate(pk packet.Packet) (packet.Packet, error) {
 		return &x, nil
 	case *packet.SubChunk:
 		if p.CacheEnabled {
+			// The blob cache makes the payload un-rewritable here, but the all-air
+			// entries still must not carry a present-but-empty Optional — see the long
+			// comment in the non-cache branch below.
+			x := *p
+			x.SubChunkEntries = append([]protocol.SubChunkEntry(nil), p.SubChunkEntries...)
+			for i := range x.SubChunkEntries {
+				if e := &x.SubChunkEntries[i]; e.Result != protocol.SubChunkResultSuccess {
+					e.RawPayload = protocol.Optional[[]byte]{}
+					e.BlobHash = protocol.Optional[uint64]{}
+				}
+			}
 			warnTranslateThrottled("xvrelay: SubChunk has a blob cache - skipping translation, keeping the host payload")
-			return pk, nil
+			return &x, nil
 		}
 		x := *p
 		x.SubChunkEntries = append([]protocol.SubChunkEntry(nil), p.SubChunkEntries...)
 		for i := range x.SubChunkEntries {
 			e := &x.SubChunkEntries[i]
 			if e.Result != protocol.SubChunkResultSuccess {
+				// ★ WHY THE CLIENT DIES WITH ClientDisconnection-90 / codeword "Block".
+				//
+				// The 685 codec (v1_21_0/shared_types.go:marshalSubChunkEntry) writes a BARE
+				// length-prefixed payload when the blob cache is off — it does not special-case
+				// SUCCESS_ALL_AIR. A host answering "nothing above my data" therefore emits
+				// length 0, and the fork's reader stores that as Optional[[]byte]{} = PRESENT
+				// BUT EMPTY.
+				//
+				// 2225 encodes the same field as OptionalFunc, i.e. an explicit presence byte
+				// followed by a length. Forwarding the present-but-empty value makes the client
+				// read "payload present, 0 bytes" and run its sub-chunk parser over an empty
+				// buffer, which fails inside the block subsystem.
+				//
+				// Measured 2026-11-25 on a 1.21.0 host -> 1.26.60 client session: both
+				// disconnects happened 77 ms / 148 ms after the only two entries with
+				// result=6 payload=0 has=true, both at the same offset [-10 5 7] (the first
+				// sub-chunk above the host's data, requested only because SubChunkLimit is
+				// now normalised to hostLimit+1). The 5m35s control session that never
+				// requested above the host's data logged zero such entries and survived.
+				//
+				// Clearing the Optional is also what a native 2225 server sends for an all-air
+				// sub-chunk, so the client treats it as "no data" instead of "unparseable data".
+				e.RawPayload = protocol.Optional[[]byte]{}
+				e.BlobHash = protocol.Optional[uint64]{}
 				continue
 			}
 			raw, ok := e.RawPayload.Value()

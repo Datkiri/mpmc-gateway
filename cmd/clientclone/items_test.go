@@ -178,3 +178,46 @@ func TestObserveItemsIsNoopBeforeIndexReady(t *testing.T) {
 		t.Fatalf("observed %d items before the index was ready", got)
 	}
 }
+
+// TestBlockClickQueuesInteraction pins the new block-interaction harness:
+// "click" must attach a UseItemTransactionData to the next tick behind
+// InputFlagPerformItemInteraction, with the exact block position and face.
+func TestBlockClickQueuesInteraction(t *testing.T) {
+	s := newSession(config{proto: 2225, noAck: true})
+	s.joined = true
+	bx, by, bz, face := int32(1), int32(64), int32(2), int32(1)
+	r := s.blockClick("click", command{
+		BlockX: &bx, BlockY: &by, BlockZ: &bz, Face: &face,
+	})
+	if !r.OK {
+		t.Fatalf("blockClick failed: %v", r.Error)
+	}
+	if s.pendingItemInteraction == nil {
+		t.Fatal("blockClick did not queue an interaction")
+	}
+	got := s.pendingItemInteraction
+	if got.BlockPosition != (protocol.BlockPos{bx, by, bz}) {
+		t.Errorf("block position = %v", got.BlockPosition)
+	}
+	if got.BlockFace != face {
+		t.Errorf("face = %d, want %d", got.BlockFace, face)
+	}
+	if got.ActionType != protocol.UseItemActionClickBlock {
+		t.Errorf("action = %d, want ClickBlock", got.ActionType)
+	}
+	// The next tick must carry it behind InputFlagPerformItemInteraction.
+	pk := s.inputPacket()
+	if !pk.InputData.Load(packet.InputFlagPerformItemInteraction) {
+		t.Fatal("PerformItemInteraction flag not set on the click tick")
+	}
+	v, ok := pk.ItemInteractionData.Value()
+	if !ok {
+		t.Fatal("ItemInteractionData absent from click tick")
+	}
+	if v.BlockPosition != (protocol.BlockPos{bx, by, bz}) {
+		t.Errorf("tick block position = %v", v.BlockPosition)
+	}
+	if s.pendingItemInteraction != nil {
+		t.Error("interaction was not consumed by the tick")
+	}
+}

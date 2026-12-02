@@ -105,6 +105,11 @@ func marshalStartGame(io *wireIO, raw packet.Packet) {
 		legacy.Int16(&item.RuntimeID)
 		legacy.Bool(&item.ComponentBased)
 	})
+	// ★ The host just told us its real item numbering. Adopt it instead of
+	// trusting the vendored composite table (see calibrate.go).
+	if io.reading && io.runtime != nil && len(items) != 0 {
+		io.runtime.adoptHostItems(items)
+	}
 	io.String(&pk.MultiPlayerCorrelationID)
 	io.Bool(&pk.ServerAuthoritativeInventory)
 	io.String(&pk.GameVersion)

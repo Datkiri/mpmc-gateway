@@ -699,11 +699,39 @@ func (s *Signaling) readLoop() {
 			// that only ever sent MessagePackets would otherwise be unroutable —
 			// the exact "no address known" failure seen on a LAN host that never
 			// announces itself with a RequestPacket.
-			s.record(senderID, addr, nil)
+			//
+			// ★ Signaling replies MUST go to the exact source port of the signal,
+			// not to a discovery address remembered earlier. record() deliberately
+			// keeps the highest-scoring interface address (addrScore ignores the
+			// port), so a GUI Minecraft that hosts its own LAN world announces from
+			// 7551 first and leaves a stale 192.168.1.219:7551 entry. Its real
+			// CONNECTREQUEST then comes from an ephemeral port, but Signal() would
+			// still answer on 7551 → the answer is lost and ICE dies with code 15.
+			// For signaling traffic the observed source is authoritative.
+			s.recordSignalSource(senderID, addr)
 			signal.NetworkID = strconv.FormatUint(senderID, 10)
 			s.deliver(signal)
 		}
 	}
+}
+
+// recordSignalSource pins a peer's reply address to the exact source of a
+// signaling packet. Unlike record(), it ignores addrScore: discovery scores
+// choose an interface, but NetherNet signaling needs the precise port that
+// sent the CONNECTREQUEST/CANDIDATEADD so the answer reaches the same socket.
+func (s *Signaling) recordSignalSource(id uint64, addr net.Addr) {
+	if addr == nil {
+		return
+	}
+	s.peersMu.Lock()
+	defer s.peersMu.Unlock()
+	w, ok := s.peers[id]
+	if !ok {
+		w = &World{NetworkID: id}
+		s.peers[id] = w
+	}
+	w.Addr = addr
+	w.LastSeen = time.Now()
 }
 
 // record stores or refreshes a peer entry.

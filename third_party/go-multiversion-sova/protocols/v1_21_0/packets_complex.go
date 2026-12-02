@@ -272,6 +272,17 @@ func marshalPlayerAuthInput(io *wireIO, raw packet.Packet) {
 	io.Vec3(&pk.Position)
 	io.Vec2(&pk.MoveVector)
 	io.Float32(&pk.HeadYaw)
+	// At 2225 the nested request is gated by the Optional being present, not by the
+	// input flag; at 685 the flag is the ONLY gate. A modern client therefore sends a
+	// craft with the request attached and flag 36 clear, and keying on the flag alone
+	// dropped it silently: no 147 on the wire, no ItemStackResponse, and "crafting
+	// does nothing" with no error anywhere. Promote presence into the flag so the host
+	// actually parses the request.
+	if !io.reading {
+		if _, ok := pk.ItemStackRequest.Value(); ok {
+			pk.InputData.Set(packet.InputFlagPerformItemStackRequest)
+		}
+	}
 	marshalInputFlags685(io, &pk.InputData)
 	io.Varuint32(&pk.InputMode)
 	io.Varuint32(&pk.PlayMode)
@@ -287,6 +298,18 @@ func marshalPlayerAuthInput(io *wireIO, raw packet.Packet) {
 	}
 	io.Varuint64(&pk.Tick)
 	io.Vec3(&pk.Delta)
+	// ★ The optional sections below are written in the order gophertunnel v1.38.0
+	// (whose CurrentProtocol IS 685) writes them, which is NOT the order this file
+	// used to use. Measured against
+	// gophertunnel@v1.38.0/minecraft/protocol/packet/player_auth_input.go:Marshal:
+	//
+	//	PerformItemInteraction → PerformItemStackRequest → ClientPredictedVehicle → PerformBlockActions
+	//
+	// ClientPredictedVehicle and PerformBlockActions were previously the other way
+	// round. It is invisible unless BOTH flags are set at once (a player in a vehicle
+	// who also breaks a block), which is why it survived: every probe so far set at
+	// most one of them, so both orders produced identical bytes. A client that does
+	// set both would have had its vehicle rotation read as a block-action count.
 	if pk.InputData.Load(packet.InputFlagPerformItemInteraction) {
 		value, _ := pk.ItemInteractionData.Value()
 		marshalPlayerInventoryAction(io, &value)
@@ -295,20 +318,28 @@ func marshalPlayerAuthInput(io *wireIO, raw packet.Packet) {
 		pk.ItemInteractionData = protocol.Optional[protocol.UseItemTransactionData]{}
 	}
 	if pk.InputData.Load(packet.InputFlagPerformItemStackRequest) {
-		value, _ := pk.ItemStackRequest.Value()
-		marshalItemStackRequest(io, &value)
-		pk.ItemStackRequest = protocol.Option(value)
+		value, ok := pk.ItemStackRequest.Value()
+		// ★ MEASURED 2026-11-27 against a RAW protocol-685 reference client on the
+		// same BDS host: bit 36 carries ONE BARE ItemStackRequest — no Varuint32
+		// batch count. With the count prefixed, BDS closed the session without an
+		// ItemStackResponse; without it (and with a negative RequestID) BDS answered
+		// `RESPONSE req=-1 status=7` and kept the session alive for the full run.
+		// This also matches gophertunnel v1.38.0, whose CurrentProtocol is 685:
+		// `ItemStackRequest protocol.ItemStackRequest` + `protocol.Single(...)`.
+		// The older "ItemStackRequestBatch with a count" reading of the disassembly
+		// applied to the STANDALONE packet 147, not to the nested AuthInput form.
+		if !io.reading {
+			if ok {
+				marshalItemStackRequest(io, &value)
+			}
+			pk.ItemStackRequest = protocol.Option(value)
+		} else {
+			var req protocol.ItemStackRequest
+			marshalItemStackRequest(io, &req)
+			pk.ItemStackRequest = protocol.Option(req)
+		}
 	} else if io.reading {
 		pk.ItemStackRequest = protocol.Optional[protocol.ItemStackRequest]{}
-	}
-	if pk.InputData.Load(packet.InputFlagPerformBlockActions) {
-		value, _ := pk.BlockActions.Value()
-		count := int32(len(value))
-		io.Varint32(&count)
-		protocol.FuncIOSliceOfLen(io.directional(), uint32(count), &value, marshalPlayerBlockAction)
-		pk.BlockActions = protocol.Option(value)
-	} else if io.reading {
-		pk.BlockActions = protocol.Optional[[]protocol.PlayerBlockAction]{}
 	}
 	if pk.InputData.Load(packet.InputFlagClientPredictedVehicle) {
 		rotation, _ := pk.VehicleRotation.Value()
@@ -320,6 +351,15 @@ func marshalPlayerAuthInput(io *wireIO, raw packet.Packet) {
 	} else if io.reading {
 		pk.VehicleRotation = protocol.Optional[mgl32.Vec2]{}
 		pk.ClientPredictedVehicle = protocol.Optional[int64]{}
+	}
+	if pk.InputData.Load(packet.InputFlagPerformBlockActions) {
+		value, _ := pk.BlockActions.Value()
+		count := int32(len(value))
+		io.Varint32(&count)
+		protocol.FuncIOSliceOfLen(io.directional(), uint32(count), &value, marshalPlayerBlockAction)
+		pk.BlockActions = protocol.Option(value)
+	} else if io.reading {
+		pk.BlockActions = protocol.Optional[[]protocol.PlayerBlockAction]{}
 	}
 	io.Vec2(&pk.AnalogueMoveVector)
 	if io.reading {

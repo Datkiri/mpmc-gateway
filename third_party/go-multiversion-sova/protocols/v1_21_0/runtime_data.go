@@ -8,6 +8,7 @@ import (
 	"github.com/df-mc/worldupgrader/itemupgrader"
 	"github.com/sandertv/gophertunnel/minecraft/protocol"
 	v685 "github.com/shawtymarco/go-multiversion/data/v685"
+	"github.com/shawtymarco/go-multiversion/itemcal"
 	"github.com/shawtymarco/go-multiversion/mapping"
 )
 
@@ -16,6 +17,18 @@ type runtimeData struct {
 	targetItems map[string]mapping.TargetItem
 	creative    []v685.CreativeItem
 	furnaces    []v685.FurnaceRecipe
+	// nativeItems is the current-era item registry this adapter translates into.
+	// It is kept so the historical table can be recalibrated against a running
+	// host without rebuilding the whole adapter (see calibrate.go).
+	nativeItems []protocol.ItemEntry
+
+	// calibration holds the offsets applied to the historical table, if any.
+	// nil means "the vendored table is in use, no fit has happened yet"; a
+	// non-nil slice (even an empty one) means a fit or a load already ran.
+	calibration []itemcal.Step
+	// onCalibrated is invoked once after the first successful fit so a caller
+	// can persist the steps. Guarded by itemsMu.
+	onCalibrated func([]itemcal.Step)
 
 	itemsMu sync.RWMutex
 	items   *mapping.ItemMapper
@@ -53,7 +66,13 @@ func newRuntimeData(native mapping.BlockRegistry, nativeItems []protocol.ItemEnt
 	if err != nil {
 		return nil, err
 	}
-	runtime := &runtimeData{blocks: blocks, targetItems: targetItems, creative: creative, furnaces: furnaces}
+	runtime := &runtimeData{
+		blocks:      blocks,
+		targetItems: targetItems,
+		creative:    creative,
+		furnaces:    furnaces,
+		nativeItems: nativeItems,
+	}
 	if len(nativeItems) != 0 {
 		if _, err := runtime.itemMapper(nativeItems); err != nil {
 			return nil, fmt.Errorf("build item mapping: %w", err)

@@ -267,6 +267,17 @@ func marshalSubChunk(io *wireIO, raw packet.Packet) {
 
 func marshalPlayerAuthInput(io *wireIO, raw packet.Packet) {
 	pk := raw.(*packet.PlayerAuthInput)
+	// ★ A 1.26.x client marks the nested request by PRESENCE (protocol.OptionalFunc),
+	// not by this input flag, so InputData arrives with the flag CLEAR even though the
+	// request is attached. This version gates the request on the flag alone, so keying
+	// on the flag dropped every craft silently: no request on the wire, no
+	// ItemStackResponse, and "crafting does nothing" with no error anywhere. Promote
+	// presence into the flag before the flags are written.
+	if !io.reading {
+		if _, ok := pk.ItemStackRequest.Value(); ok {
+			pk.InputData.Set(packet.InputFlagPerformItemStackRequest)
+		}
+	}
 	io.Float32(&pk.Pitch)
 	io.Float32(&pk.Yaw)
 	io.Vec3(&pk.Position)

@@ -93,7 +93,10 @@ func TestLegacyChunkPreservesWorldData(t *testing.T) {
 	if !bytes.Equal(got.RawPayload, chunk.RawPayload) {
 		t.Errorf("lost terrain payload: got %d bytes, want %d", len(got.RawPayload), len(chunk.RawPayload))
 	}
-	if limit, ok := got.SubChunkLimit.Value(); !ok || limit != 9 {
+	if limit, ok := got.SubChunkLimit.Value(); !ok || limit != 10 {
+		// host limit 9 is the HIGHEST sub-chunk index; a modern client reads it as a
+		// COUNT, so the relay must send 10 or the client stops one sub-chunk short.
+		// See normaliseSubChunkLimit and the long comment in ConvertFromLatest.
 		t.Errorf("changed host request limit: %v", got.SubChunkLimit)
 	}
 	if got.SubChunkCount != 0 {
@@ -103,11 +106,11 @@ func TestLegacyChunkPreservesWorldData(t *testing.T) {
 		t.Error("conversion mutated source")
 	}
 	// The native envelope is independently specified: varints 0,0,0,0;
-	// optional=true, zigzag(9)=18, cache=false, hashes=0, payload length=34;
+	// optional=true, zigzag(10)=20, cache=false, hashes=0, payload length=34;
 	// then the payload and the 2225 ClientBiomeUpdate flag (false).
 	var wire bytes.Buffer
 	got.Marshal(minecraft.DefaultProtocol.NewWriter(&wire, 0))
-	want := append([]byte{0, 0, 0, 0, 1, 18, 0, 0, 34}, chunk.RawPayload...)
+	want := append([]byte{0, 0, 0, 0, 1, 20, 0, 0, 34}, chunk.RawPayload...)
 	want = append(want, 0) // protocol 2225 LevelChunk.ClientBiomeUpdate
 	if !bytes.Equal(wire.Bytes(), want) {
 		t.Error("native wire differs from independently specified envelope")
@@ -136,8 +139,10 @@ func TestShellPayloadEmptyForCrossVersion(t *testing.T) {
 	if got.SubChunkCount != 0 {
 		t.Errorf("count must be 0, got %d", got.SubChunkCount)
 	}
-	if v, ok := got.SubChunkLimit.Value(); !ok || v != 9 {
-		t.Errorf("limit must stay 9, got %v", got.SubChunkLimit)
+	if v, ok := got.SubChunkLimit.Value(); !ok || v != 10 {
+		// host 9 -> sent 10: the client reads the field as a COUNT, not as the highest
+		// index the host has data for. See normaliseSubChunkLimit.
+		t.Errorf("limit must be hostLimit+1 (10), got %v", got.SubChunkLimit)
 	}
 }
 
@@ -148,14 +153,17 @@ func TestNativeChunkPreservesCacheAndPayload(t *testing.T) {
 	client := negotiatedConn(t, 2193)
 	sessions.Store(client, &session{hostProto: 1001, capture: &spawnCapture{}})
 	defer sessions.Delete(client)
-	for _, limit := range []int32{-1, 0, 9} {
+	// -1 means "no limit" on the host side (0xFFFFFFFF sentinel) -> send the whole
+	// column (24 in the overworld); 0 and 9 are highest-index values -> +1.
+	for _, tc := range []struct{ host, want int32 }{{-1, 24}, {0, 1}, {9, 10}} {
+		limit := tc.host
 		chunk := &packet.LevelChunk{SubChunkCount: ^uint32(0) - 1, SubChunkLimit: protocol.Option(limit), CacheEnabled: true, BlobHashes: []uint64{123}, RawPayload: []byte{0, 10}}
 		got := unwrapWirePacket(client.Proto().ConvertFromLatest(chunk, client)[0]).(*packet.LevelChunk)
 		if !got.CacheEnabled || !reflect.DeepEqual(got.BlobHashes, chunk.BlobHashes) || !bytes.Equal(got.RawPayload, chunk.RawPayload) {
 			t.Errorf("cache/inline data lost for limit %d", limit)
 		}
-		if v, _ := got.SubChunkLimit.Value(); v != limit {
-			t.Errorf("limit=%d, want %d", v, limit)
+		if v, _ := got.SubChunkLimit.Value(); v != tc.want {
+			t.Errorf("limit=%d, want %d", v, tc.want)
 		}
 	}
 }

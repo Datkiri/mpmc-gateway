@@ -33,6 +33,14 @@ func translated(pk packet.Packet, marshal packetMarshal) packet.Packet {
 
 func downgradePacket(pk packet.Packet, conn *minecraft.Conn) []packet.Packet {
 	switch current := pk.(type) {
+	case *packet.Unknown:
+		// A raw payload has no typed body to translate. Routing it through the
+		// ID-keyed marshaller table panics on the type assertion inside the
+		// marshaller (e.g. marshalPlayerAuthInput does raw.(*packet.PlayerAuthInput)),
+		// which takes the whole relay down. Pass it through verbatim instead:
+		// packet.Unknown.Marshal writes Payload unchanged. Measured 2026-11-26.
+		_ = current
+		return []packet.Packet{pk}
 	case *packet.AddActor:
 		cloned := *current
 		cloned.EntityLinks = nil

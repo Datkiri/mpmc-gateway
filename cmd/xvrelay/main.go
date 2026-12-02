@@ -57,6 +57,7 @@ import (
 	"context"
 	"crypto/md5"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -83,6 +84,8 @@ import (
 	"github.com/df-mc/go-nethernet"
 	"github.com/df-mc/go-nethernet/discovery"
 	"github.com/google/uuid"
+	pionice "github.com/pion/ice/v4"
+	"github.com/pion/webrtc/v4"
 	"github.com/sandertv/gophertunnel/minecraft"
 	"github.com/sandertv/gophertunnel/minecraft/protocol"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/login"
@@ -180,6 +183,11 @@ var (
 	// (so it can be decoded with the client's own codec; this is the technique that uncovered
 	// the SubChunk enum bug).
 	dumpWireIDs map[uint32]bool
+	// dumpC2HIDs is the mirror of dumpWireIDs for the CLIENT->HOST direction: it logs the
+	// hex the HOST actually parses, marshalled with the host codec. Without it there is no
+	// way to tell "the adapter encoded it wrong" from "the adapter was never applied" —
+	// the exact ambiguity that made the ItemStackRequest bisect inconclusive.
+	dumpC2HIDs map[uint32]bool
 	// dialTimeout: a host with its own resource packs must finish downloading BEFORE StartGame;
 	// 30 s is not enough (log 21:35: three packs, then deadline exceeded).
 	dialTimeout = 180 * time.Second
@@ -403,7 +411,14 @@ func decodeRawStartGameWith(codec minecraft.Protocol, payload []byte) (sg *packe
 		return nil, errors.New("packet pool has no StartGame")
 	}
 	pk := mk()
-	pk.Marshal(codec.NewReader(bytes.NewBuffer(payload), 0, true))
+	// ★ limits=false: a 685 BDS legitimately sends ~1599 ItemEntry records in StartGame.
+	// The reader's default 1024 slice cap rejected that field ("slice length was too long:
+	// length of 1599 (max 1024)"), so every 685->2225 session silently fell back to the LOSSY
+	// GameData-rebuilt StartGame — dropping LevelID/WorldID/ServerID/EnchantmentSeed/Generator,
+	// the host block checksum and the real block table, which is exactly the shape of a
+	// mismatched/floating terrain. Disabling the cap is safe: the reader still validates that
+	// every declared length fits inside the remaining payload (reader.go:checkRemaining).
+	pk.Marshal(codec.NewReader(bytes.NewBuffer(payload), 0, false))
 	out, ok := unwrapWirePacket(pk).(*packet.StartGame)
 	if !ok {
 		return nil, fmt.Errorf("pool returned %T, not *packet.StartGame", pk)
@@ -676,6 +691,40 @@ func (p clientVersionProtocol) ConvertToLatest(pk packet.Packet, conn *minecraft
 	return out
 }
 
+// fullColumnSubChunks is the number of sub-chunks in a complete column, per dimension.
+//
+// 1.21+ and 1.26 share the same world ranges: overworld -64..320 (24 sub-chunks,
+// offset -4..19), nether 0..128 (8), end 0..256 (16). Used only as an upper clamp for
+// the limit we send to the client — see the long comment in ConvertFromLatest.
+func fullColumnSubChunks(dimension int32) int32 {
+	switch dimension {
+	case 1:
+		return 8
+	case 2:
+		return 16
+	default:
+		return 24
+	}
+}
+
+// normaliseSubChunkLimit converts the host's "highest sub-chunk index" into the
+// "number of sub-chunks to fetch" that a modern client expects. See the long comment
+// at its call site in ConvertFromLatest for the measurements behind the +1.
+//
+// hasLimit=false means the host sent the 0xFFFFFFFF "no limit" sentinel; a negative
+// limit means the same thing explicitly. In both cases the whole column is sent, which
+// is what the client honours (it uses the number as its per-chunk fetch bound).
+func normaliseSubChunkLimit(dimension int32, hostLimit int32, hasLimit bool) int32 {
+	full := fullColumnSubChunks(dimension)
+	if !hasLimit || hostLimit < 0 {
+		return full
+	}
+	if hostLimit+1 < full {
+		return hostLimit + 1
+	}
+	return full
+}
+
 // ConvertFromLatest is the heart of the translator.
 //
 // The deferred H→C hash guard fixes the LAST half of the "block placed/broken
@@ -764,10 +813,45 @@ func (p clientVersionProtocol) ConvertFromLatest(pk packet.Packet, conn *minecra
 			// carries biome/border/block-entity data; clearing it creates a truncated
 			// world payload. Cache hashes and the host's limit must stay paired with it.
 			lim, has := cloned.SubChunkLimit.Value()
-			// ★ TRIED AND REVERTED (27/10 18:54): lowering SubChunkLimit to 1 did NOT save the
-			// client and made things worse — log 18:54-02: hostLimit=9 → sent 1, the client died
-			// 4.48 s BEFORE spawn; whereas keeping limit=10 (log 18:35-59) let the client SPAWN
-			// and only then die 0.6 s later. So KEEP the host's limit unchanged.
+			// ★★★ THE TERRAIN-DOES-NOT-LOAD FIX — measured against the world, not guessed.
+			//
+			// `SubChunkLimit` is an OFF-BY-ONE across the version boundary:
+			//
+			//   • 1.21.0 host (685) writes the HIGHEST sub-chunk index it has data for,
+			//     counted from the world's bottom sub-chunk (0-based). Measured on 102
+			//     chunks of a live world: the value is 7..11 and it varies per chunk.
+			//   • 1.26.60 client (2225) reads the same number as a COUNT: "the maximum
+			//     amount of sub-chunks a client will request when in request mode"
+			//     (gophertunnel-2225/minecraft/protocol/packet/level_chunk.go:15-17).
+			//
+			// So the client fetches exactly `limit` sub-chunks starting at the bottom and
+			// always stops ONE SHORT of the host's data. Confirmed twice:
+			//
+			//   1. The client's own requests in log 15:03 mirror the value exactly —
+			//      limit=8 → offsets y -4..+3, limit=9 → -4..+4, limit=10 → -4..+5.
+			//   2. Ground truth from the world itself (BDS `testforblock` at the first
+			//      y the client did NOT receive, i.e. y = 16*limit - 64, for every chunk
+			//      the relay served): 58 of 58 answered chunks had a solid block there —
+			//      Stone / Dirt / Top Snow / Packed Ice / Water — and none was solid one
+			//      sub-chunk higher. Every chunk is short by EXACTLY one sub-chunk,
+			//      across limit 7/8/9/10/11. (probe_limits.py, 2026-11-25 15:30)
+			//
+			// The missing sub-chunk is always the one holding that column's topmost
+			// block, so the client renders the world one layer lower and without its
+			// grass/snow surface: it stands on the top face of the last sub-chunk it
+			// received. Chunks whose surface sits high inside the lost sub-chunk lose
+			// visible terrain (the user's "chỗ load được chỗ không"); chunks where the
+			// surface is the only block in it lose ~1 block and look almost fine. That
+			// is why breaking a block appeared to fix the spot: the resulting UpdateBlock
+			// put geometry back into a chunk the client considered complete.
+			//
+			// Fix: send hostLimit+1 so the client's fetch window covers the host's data.
+			// Clamped to the dimension's full column so a bogus host value can never ask
+			// the client to fetch above the build limit. A negative host value means "no
+			// limit" (0xFFFFFFFF sentinel) ⇒ send the whole column, which is what the
+			// client honours (see the request correlation above: it uses the number).
+			sent := normaliseSubChunkLimit(cloned.Dimension, lim, has)
+			cloned.SubChunkLimit = protocol.Option(sent)
 			// Keep biome/border data by default. Clearing the shell is an explicit
 			// diagnostic option, not a requirement of the 2193 envelope.
 			if emptyShellPayload {
@@ -777,7 +861,7 @@ func (p clientVersionProtocol) ConvertFromLatest(pk packet.Packet, conn *minecra
 			if cap != nil && cap.chunkLogged.CompareAndSwap(false, true) {
 				slog.Info("xvrelay: LevelChunk request-mode (normalised)",
 					"sentinel", chunk.SubChunkCount, "dim", cloned.Dimension,
-					"limit", lim, "hadLimit", has,
+					"hostLimit", lim, "hadLimit", has, "sentLimit", sent,
 					"hostCache", cloned.CacheEnabled, "hostHashes", len(cloned.BlobHashes),
 					"payloadBytes", len(cloned.RawPayload))
 			}
@@ -898,7 +982,15 @@ func (p clientVersionProtocol) ConvertFromLatest(pk packet.Packet, conn *minecra
 							"playerGameMode", restored.PlayerGameMode,
 							"clientSideGeneration", restored.ClientSideGeneration,
 							"editorWorldType", restored.EditorWorldType,
-							"serverChunkTickRadius", restored.ServerChunkTickRadius)
+							"serverChunkTickRadius", restored.ServerChunkTickRadius,
+							// ★ The single field that decides whether the HOST expects ItemStackRequests
+							// at all. If it is false the host is in LEGACY inventory mode and a modern
+							// client's stack request is an unexpected packet — which is exactly the shape
+							// of the failure measured 2026-11-26: the host closes the connection 39 ms
+							// after a well-formed Take, and never sends an ItemStackResponse.
+							"serverAuthoritativeInventory", restored.ServerAuthoritativeInventory,
+							"commandsEnabled", restored.CommandsEnabled,
+							"playerPermissions", restored.PlayerPermissions)
 					} else {
 						slog.Warn("xvrelay: decoding the host StartGame failed, using GameData", "error", err)
 					}
@@ -1449,8 +1541,25 @@ func dumpWireOnce(to *minecraft.Conn, pk packet.Packet) {
 		return
 	}
 	wireDumped[id] = true
+	// LevelChunk in request mode carries SubChunkCount=0xFFFFFFFE, which the
+	// native writer rejects (max 64). Re-marshalling it here would panic the
+	// relay; the hand-encoded H->C shell is not representable through Marshal.
+	if lc, ok := pk.(*packet.LevelChunk); ok && lc.SubChunkCount >= 0xfffffffe {
+		slog.Info("xvrelay: -dumpwire skipping request-mode LevelChunk", "subChunkCount", lc.SubChunkCount)
+		return
+	}
 	var buf bytes.Buffer
-	pk.Marshal(to.Proto().NewWriter(&buf, 0))
+	func() {
+		defer func() {
+			if r := recover(); r != nil {
+				slog.Warn("xvrelay: -dumpwire marshal panicked, skipping", "id", id, "panic", r)
+			}
+		}()
+		pk.Marshal(to.Proto().NewWriter(&buf, 0))
+	}()
+	if buf.Len() == 0 {
+		return
+	}
 	dir := "log"
 	if exe, err := os.Executable(); err == nil {
 		dir = filepath.Join(filepath.Dir(exe), "log")
@@ -1716,17 +1825,53 @@ func relay(from, to *minecraft.Conn, dir string, trace int) {
 				}
 			}
 		}
+		// Movement audit: dump the client's own decoded view of every tick so "walking does
+		// not move me" can be diagnosed from data instead of from guesses. Placed AFTER the
+		// interaction translation so it measures the exact values about to be encoded.
+		if dir == "C->H" && auditOn {
+			switch a := pk.(type) {
+			case *packet.PlayerAuthInput:
+				auditAuthInput(a)
+			case *packet.ItemStackRequest:
+				auditStackRequest(a)
+			}
+		}
 		// AUDIT + VERIFY sit IMMEDIATELY BEFORE the write ⇒ they measure the exact bytes the
 		// client receives, after both the shell normalisation and the palette translation.
 		// (Placed before the normalisation they used to false-alarm on the host's 0xFFFFFFFE
 		// sentinel.)
 		if dir == "H->C" {
+			// ★ A 1.21.0 host has no creative groups; a modern client cannot lay out
+			// a single creative item without them. Runs before verifyPacket so the
+			// check measures exactly what will be encoded.
+			fillCreativeGroups(pk)
 			if auditOn {
 				switch a := pk.(type) {
 				case *packet.SubChunk:
 					auditSubChunk(a, to.Proto().ID(), to.GameData().UseBlockNetworkIDHashes)
 				case *packet.LevelChunk:
 					auditLevelChunk(a, to.Proto().ID())
+				case *packet.Respawn:
+					auditRespawn(a)
+				case *packet.UpdateAbilities:
+					auditAbilities(a)
+				case *packet.StartGame:
+					auditStartGame(a)
+				case *packet.UpdateAttributes:
+					auditMovementAttr(a)
+				case *packet.ItemStackResponse:
+					auditStackResponse(a)
+				case *packet.CraftingData:
+					auditCraftingData(a)
+				case *packet.PacketViolationWarning:
+					// ★ The host's ONLY statement about why it rejected a packet, and the
+					// one signal that survives a dead socket. The message text is what
+					// distinguishes "structure too short" from "parsed, final enum invalid".
+					// Always logged, not gated behind a flag: without it a rejected request
+					// looks like a silent disconnect.
+					slog.Warn("xvrelay: ★ HOST PACKET VIOLATION",
+						"type", a.Type, "severity", a.Severity,
+						"packetID", a.PacketID, "context", a.ViolationContext)
 				}
 			}
 			if !verifyPacket(pk, to.Proto()) {
@@ -1752,6 +1897,12 @@ func relay(from, to *minecraft.Conn, dir string, trace int) {
 			continue
 		}
 		n++
+		// ★ DO NOT flush a request-bearing PlayerAuthInput on its own. Measured 2026-11-26:
+		// sending it alone in its own datagram (the way a native 685 client does) removes the
+		// "BinaryStream read() incomplete" warning but replaces it with a HARD KICK — the host
+		// disconnects the player ~10 ms after the request, with no violation and no
+		// ItemStackResponse. Batched, the same bytes survive the session. So batching is not the
+		// cause of the failure, and isolating the packet only makes the failure less observable.
 		if dir == "H->C" {
 			recent = append(recent, fmt.Sprintf("%s#%d", strings.TrimPrefix(name, "*packet."), pk.ID()))
 			if len(recent) > 15 {
@@ -1827,6 +1978,23 @@ func logTally(dir string, tally map[string]int64, skipped int64) {
 // host→relay.
 func newHostPacketFunc(cap *spawnCapture) func(packet.Header, []byte, net.Addr, net.Addr) {
 	return func(h packet.Header, payload []byte, src, dst net.Addr) {
+		// ★ -dumpc2h: `payload` is the exact byte string on the socket. This is the only
+		// trustworthy way to see an adapter's encoding: re-marshalling with
+		// pk.Marshal(NewWriter) uses the MODERN writer and silently shows the wrong layout.
+		//
+		// Generic over every configured ID, not just 147. PlayerAuthInput (144) needs it just
+		// as much: a stack request is nested inside it, so a wrong envelope shows up as a
+		// violation on 144 and there is no standalone 147 to inspect. InventorySlot (50) is
+		// the same story in the other direction — it is server→client only, so on this
+		// connection every occurrence is a READ and the bytes are the HOST's original ones.
+		//
+		// src/dst are logged because they identify the direction: on a READ src is the host,
+		// on a WRITE dst is the host (packet.go:28 vs conn.go:408).
+		if dumpC2HIDs != nil && dumpC2HIDs[h.PacketID] {
+			slog.Info("xvrelay: host-conn socket bytes", "id", h.PacketID,
+				"len", len(payload), "src", src, "dst", dst,
+				"hex", hex.EncodeToString(payload))
+		}
 		switch h.PacketID {
 		case packet.IDJigsawStructureData:
 			storeRaw(&cap.jigsaw, payload)
@@ -1876,6 +2044,31 @@ func captureHostSubChunkWire(payload []byte) {
 // WRITE the client is `dst` (packet.go:28 vs conn.go:408) — both are tried, and the map only
 // holds client addresses, so there is no mix-up.
 func clientPacketFunc(h packet.Header, payload []byte, src, dst net.Addr) {
+	// -dumpwire: on WRITE, dst is the client and payload is the exact encoded bytes
+	// AFTER ConvertFromLatest + Marshal — the wire the client actually receives.
+	// dumpWireOnce's re-marshal is not faithful for request-mode LevelChunk or the
+	// translated SubChunk entry, so use this hook instead.
+	if dumpWireIDs != nil && dumpWireIDs[h.PacketID] && dst != nil {
+		if _, isClient := clientGates.Load(dst.String()); isClient {
+			wireDumpMu.Lock()
+			first := !wireDumped[h.PacketID]
+			if first {
+				wireDumped[h.PacketID] = true
+			}
+			wireDumpMu.Unlock()
+			if first {
+				dir := "log"
+				if exe, err := os.Executable(); err == nil {
+					dir = filepath.Join(filepath.Dir(exe), "log")
+				}
+				_ = os.MkdirAll(dir, 0o755)
+				path := filepath.Join(dir, fmt.Sprintf("wire-real-%d-%s.bin", h.PacketID, time.Now().Format("150405")))
+				if err := os.WriteFile(path, payload, 0o600); err == nil {
+					slog.Info("xvrelay: -dumpwire wrote the REAL client-bound payload", "id", h.PacketID, "path", path, "bytes", len(payload))
+				}
+			}
+		}
+	}
 	// Only log packets READ FROM the client: on read, src is the client address (already
 	// registered in clientGates). On write, src is the listener's address ⇒ not counted.
 	if src != nil {
@@ -3025,6 +3218,7 @@ func main() {
 	dialTimeoutFlag := flag.Duration("dial-timeout", 60*time.Second, "maximum time to dial the host (includes downloading resource packs)")
 	dropIDsFlag := flag.String("dropids", "", "bisect: comma-separated packet IDs to drop when sending to the client, e.g. 162,122,119")
 	dumpWireIDsFlag := flag.String("dumpwire", "", "diagnostic: write the payload SENT TO THE CLIENT for the given packet IDs (e.g. 61,174,161) to log/wire-<id>-<ts>.bin for decoding with a real client codec")
+	dumpC2HFlag := flag.String("dumpc2h", "", "diagnostic: log the hex of the given packet IDs in the CLIENT->HOST direction, marshalled with the HOST codec (e.g. 147); proves whether the old-protocol adapter actually ran")
 	dumpStart := flag.String("dumpstartgame", "", "write the StartGame payload SENT TO THE CLIENT to a file (diagnostic)")
 	decodeFile := flag.String("decodefile", "", "decode a StartGame payload from a file, print its fields, exit")
 	versionFlag := flag.Bool("version", false, "print the build version and exit")
@@ -3126,6 +3320,22 @@ func main() {
 		}
 		slog.Info("xvrelay: -dumpwire will write the payload of these packet IDs", "ids", *dumpWireIDsFlag)
 	}
+	if *dumpC2HFlag != "" {
+		dumpC2HIDs = make(map[uint32]bool)
+		for _, part := range strings.Split(*dumpC2HFlag, ",") {
+			part = strings.TrimSpace(part)
+			if part == "" {
+				continue
+			}
+			n, err := strconv.ParseUint(part, 10, 32)
+			if err != nil {
+				slog.Warn("xvrelay: -dumpc2h skipping an invalid ID", "id", part, "error", err)
+				continue
+			}
+			dumpC2HIDs[uint32(n)] = true
+		}
+		slog.Info("xvrelay: -dumpc2h will log the host-bound payload of these packet IDs", "ids", *dumpC2HFlag)
+	}
 	if *stripActors {
 		if dropIDs == nil {
 			dropIDs = make(map[uint32]bool)
@@ -3199,6 +3409,16 @@ func main() {
 		var err error
 		opts := lansignal.Options{
 			Addr: "0.0.0.0:0", NoBroadcast: true, Log: slog.Default(),
+			// ★ A direct-RakNet relay has nothing to discover and nothing to
+			// announce, so it must NOT also open the SO_REUSEADDR socket on UDP
+			// 7551. On Windows a shared 7551 socket competes with the game for the
+			// client's UNICAST signalling replies: the relay's CONNECTRESPONSE is
+			// then delivered to this process instead of to Minecraft, ICE never
+			// completes and the client reports "Multiplayer Connection Failed …
+			// NetherNet". Measured 2026-11-25: a stale relay started WITHOUT
+			// -listen-nethernet was holding 0.0.0.0:7551 while a NetherNet relay
+			// was trying to serve a LAN world.
+			DisableSharedPort: true,
 		}
 		if *listenNethernet {
 			// CONN-002 + LAN-255: a NetherNet ingress listener must be
@@ -3440,6 +3660,15 @@ func main() {
 	if *listenNethernet {
 		transport = "nethernet"
 		nnLog := slog.Default().With("link", "nethernet-ingress")
+		// Minecraft's GUI client obfuscates ICE host candidates with mDNS
+		// "<hash>.local" names. pion resolves those asynchronously under
+		// STUNGatherTimeout (default 5s), which collides exactly with
+		// go-nethernet's default 5s ConnContext: the resolution never wins
+		// the race, ICE has no usable pair, and the join fails with code 15.
+		// Keep query-only mode explicit and give both timeouts real headroom.
+		se := &webrtc.SettingEngine{}
+		se.SetSTUNGatherTimeout(30 * time.Second)
+		se.SetICEMulticastDNSMode(pionice.MulticastDNSModeQueryOnly)
 		listener, err = listenCfg.ListenNetwork(minecraft.NetherNet{
 			Signaling: ls.Ingress(),
 			ListenConfig: nethernet.ListenConfig{
@@ -3448,6 +3677,15 @@ func main() {
 				// AuthenticationDisabled=true, so accept those peers here too.
 				AllowAnonymous: true,
 				Log:            nnLog,
+				API:            webrtc.NewAPI(webrtc.WithSettingEngine(*se)),
+				ConnContext: func(parent context.Context, _ *nethernet.Conn) (context.Context, context.CancelFunc) {
+					// 45s, not 20s: a live join on 2026-11-25 17:08 still died with
+					// "start ICE: context deadline exceeded [code 15]" under 20s, and the
+					// only work in that window is resolving the client's mDNS candidates
+					// plus the ICE checks themselves. Being slow to accept costs nothing;
+					// timing out costs the player a join.
+					return context.WithTimeout(parent, 45*time.Second)
+				},
 			},
 			Log: nnLog,
 		}, ls.NetworkID())

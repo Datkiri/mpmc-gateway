@@ -74,11 +74,20 @@ type config struct {
 	noFail       bool
 	legacyAuth   bool // use the legacy offline JWT chain required by older BDS builds
 	itemLog      int  // max item log lines; 0 = none, <0 = unlimited
+	// craftStandalone sends ItemStackRequest as its own packet instead of nesting it
+	// in PlayerAuthInput. Kept only as a bisect switch: a 1.26.60 client nests, and a
+	// 1.21.0 host kills the standalone form (measured 2026-11-26, RefProbe3/RefNest).
+	craftStandalone bool
 	// liveItemRegistry resolves wire item runtime IDs against the registry the
 	// SERVER declared (GameData.Items) instead of the pinned protocol table.
 	// Needed for servers that inject custom items, e.g. Geyser's custom blocks.
 	// Default off: BDS/relay runs keep the exact-table assertion unchanged.
 	liveItemRegistry bool
+	// noAck suppresses InputFlagClientAckServerData. A real client acks server
+	// data on essentially every tick; this harness did not, and that omission
+	// made every crafting measurement before 2026-11-26 unsound — see the note on
+	// inputPacket. Kept as a bisect switch so the old behaviour can be reproduced.
+	noAck bool
 }
 
 func codecFor(id int32) (minecraft.Protocol, error) {
@@ -459,6 +468,8 @@ func run() int {
 		legacyAuth   = flag.Bool("legacy-auth", false, "use the legacy offline JWT chain required by older BDS builds (1.21.x / early 1.26.x)")
 		itemLog      = flag.Int("item-log", 24, "max ITEM_VISIBLE/ITEM_LOST/ITEM_UNKNOWN_ID log lines (0 = off, <0 = all)")
 		liveItems    = flag.Bool("live-item-registry", false, "resolve item IDs against the server's declared GameData (for Geyser/custom-item servers); item_registry then requires the pinned table to be a subset")
+		standalone   = flag.Bool("craft-standalone", false, "send ItemStackRequest as its own packet instead of nesting it in PlayerAuthInput (bisect; a 1.21.0 host kills the standalone form)")
+	noAck        = flag.Bool("no-ack", false, "do NOT set InputFlagClientAckServerData in PlayerAuthInput (bisect; this reproduces the pre-2026-11-26 behaviour, where every craft measurement was confounded)")
 	)
 	flag.Parse()
 
@@ -481,6 +492,8 @@ func run() int {
 		legacyAuth:       *legacyAuth,
 		itemLog:          *itemLog,
 		liveItemRegistry: *liveItems,
+		craftStandalone:  *standalone,
+		noAck:            *noAck,
 	}
 	if cfg.spawnTimeout <= 0 || cfg.duration < 0 {
 		fmt.Fprintln(os.Stderr, "clientclone: -spawn-timeout must be > 0 and -duration >= 0")

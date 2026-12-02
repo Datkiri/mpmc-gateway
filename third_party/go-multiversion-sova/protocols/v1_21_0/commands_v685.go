@@ -157,18 +157,18 @@ var commandArgument685ByCurrent = map[uint32]uint32{
 	// BDS 1.21.x sends message/reason/titleText parameters as kind 68 (0x44);
 	// gophertunnel-2225/minecraft/protocol/command.go defines
 	// CommandArgTypeMessageRoot=68 (Message=67 is the non-root variant).
-	protocol.CommandArgTypeMessage:         67,
-	protocol.CommandArgTypeMessageRoot:     68,
-	protocol.CommandArgTypeRawText:         70,
-	protocol.CommandArgTypeJSON:            74,
+	protocol.CommandArgTypeMessage:     67,
+	protocol.CommandArgTypeMessageRoot: 68,
+	protocol.CommandArgTypeRawText:     70,
+	protocol.CommandArgTypeJSON:        74,
 	// BDS 1.21.x sends the "blockStates" parameter as kind 84 (0x100054).
 	// gophertunnel v1.57.0+ defines CommandArgTypeBlockStates=84; the old
 	// hard-coded 83 came from gophertunnel v1.54/v1.55. See
 	// https://github.com/sandertv/gophertunnel/blob/v1.57.0/minecraft/protocol/command.go
-	protocol.CommandArgTypeBlockStates:     84,
+	protocol.CommandArgTypeBlockStates: 84,
 	// BDS 1.21.x sends command parameters as kind 87 (0x57); gophertunnel
 	// v1.56.0+ defines CommandArgTypeCommand=87 (v1.54/v1.55 used 86).
-	protocol.CommandArgTypeCommand:         87,
+	protocol.CommandArgTypeCommand: 87,
 }
 
 var commandArgumentCurrentBy685 = func() map[uint32]uint32 {

@@ -218,6 +218,24 @@ func TestDimRangeAndChunkColumn(t *testing.T) {
 }
 
 func TestInputPacketIsSafeForEveryProtocol(t *testing.T) {
+	// ★ UPDATED 2026-11-27: this test used to assert that NO flag is set by
+	// default, but inputPacket now sets InputFlagClientAckServerData (44) on
+	// every tick. That was a measured fix: without it a 1.21.0 host drops the
+	// session after a few seconds, which made every crafting measurement
+	// before 2026-11-26 unsound. The original guard is preserved in spirit:
+	// apart from that one deliberate flag, no newer flag ID may be set, or an
+	// older server will trip UnknownEnumOption.
+	checkFlags := func(t *testing.T, pk *packet.PlayerAuthInput, wantAck bool) {
+		t.Helper()
+		for i := 0; i < packet.InputFlagCount; i++ {
+			got := pk.InputData.Load(i)
+			want := wantAck && i == packet.InputFlagClientAckServerData
+			if got != want {
+				t.Fatalf("flag %d = %t, want %t", i, got, want)
+			}
+		}
+	}
+
 	s := newSession(config{proto: 1001})
 	pk := s.inputPacket()
 	if pk.InputMode != packet.InputModeTouch {
@@ -226,11 +244,7 @@ func TestInputPacketIsSafeForEveryProtocol(t *testing.T) {
 	if !pk.InputData.Present() {
 		t.Fatal("InputData must be present (a zero-length flag list is valid wire)")
 	}
-	for i := 0; i < packet.InputFlagCount; i++ {
-		if pk.InputData.Load(i) {
-			t.Fatalf("flag %d is set by default: newer flag IDs can trip UnknownEnumOption on an older server", i)
-		}
-	}
+	checkFlags(t, pk, true)
 	if pk.Tick != 1 {
 		t.Fatalf("first tick = %d, want 1", pk.Tick)
 	}
@@ -238,6 +252,10 @@ func TestInputPacketIsSafeForEveryProtocol(t *testing.T) {
 	if s.inputPacket().Tick != 2 {
 		t.Fatal("tick did not advance")
 	}
+
+	// -no-ack reproduces the pre-2026-11-26 behaviour and must set nothing.
+	noAck := newSession(config{proto: 1001, noAck: true})
+	checkFlags(t, noAck.inputPacket(), false)
 }
 
 func TestPacketName(t *testing.T) {
