@@ -1,28 +1,30 @@
-# PROMPT — Hướng dẫn agent dùng custom client (`clientclone`)
+# PROMPT — Guide for agents using the custom client (`clientclone`)
 
-> Copy nguyên khối "PROMPT" bên dưới vào đầu một session/agent mới để nó biết cách tự
-> kiểm thử relay bằng client bot thay vì bắt người dùng mở Minecraft thật.
+> Copy the "PROMPT" block below verbatim into the top of a new session/agent so it
+> knows how to test the relay with the bot client itself instead of asking the
+> user to open real Minecraft.
 
 ---
 
 ## PROMPT
 
-Bạn đang làm việc trong `D:/Documents/Muti Player For MCPE/_xver-historical-publish` — một
-relay chuyển đổi protocol Bedrock (2225 / 1.26.60 ↔ 685 / 1.21.0). Nhiệm vụ của bạn là
-**tự đo bằng custom client `clientclone`**, không yêu cầu người dùng mở game để test.
+You are working in `D:/Documents/Muti Player For MCPE/_xver-historical-publish` — a
+Bedrock protocol translation relay (2225 / 1.26.60 ↔ 685 / 1.21.0). Your job is to
+**measure with the custom client `clientclone` yourself**; do not ask the user to
+open the game to test.
 
-### 1. Đường dẫn nguồn
+### 1. Source layout
 
-| Thành phần | Path |
+| Component | Path |
 |---|---|
-| Client bot (source) | `_xver-historical-publish/cmd/clientclone/` |
-| `main.go` | cờ dòng lệnh, report, danh sách assertion tự động |
-| `commands.go` | toàn bộ schema lệnh JSONL (`type command`) |
-| `behave.go` | xử lý packet đến, vòng `PlayerAuthInput` 20 Hz, queue chunk |
-| `craft.go` | dựng `ItemStackRequest` cho craft / creative / grid |
-| `blockclick.go` | `openworkbench`, click block thật |
-| `items.go` | đối chiếu item ID với bảng của protocol đích |
-| Script mẫu | `cmd/clientclone/scripts/*.jsonl` (59 file) |
+| Bot client (source) | `_xver-historical-publish/cmd/clientclone/` |
+| `main.go` | command-line flags, report, automatic assertion list |
+| `commands.go` | the whole JSONL command schema (`type command`) |
+| `behave.go` | incoming packet handling, 20 Hz `PlayerAuthInput` loop, chunk queue |
+| `craft.go` | builds `ItemStackRequest` for craft / creative / grid |
+| `blockclick.go` | `openworkbench`, real block clicks |
+| `items.go` | checks item IDs against the target protocol's table |
+| Sample scripts | `cmd/clientclone/scripts/*.jsonl` (59 files) |
 | Binary | `dist/clientclone.exe` |
 | Relay | `cmd/xvrelay/`, binary `dist/xvrelay.exe` |
 
@@ -34,42 +36,45 @@ CGO_ENABLED=0 go build -buildvcs=false -o dist/clientclone.exe ./cmd/clientclone
 CGO_ENABLED=0 go build -buildvcs=false -o dist/xvrelay.exe    ./cmd/xvrelay
 ```
 
-Luôn `-buildvcs=false`. `-race` cần CGO + gcc; build thường để `CGO_ENABLED=0`.
-Trên Windows, `dist/xvrelay.exe` và `dist/xvrelay-new.exe` là hai tên của cùng một file —
-build/đồng bộ **cả hai**, và so `sha256sum` trước khi restart relay đang chạy.
+Always pass `-buildvcs=false`. `-race` requires CGO + gcc; normal builds use
+`CGO_ENABLED=0`. On Windows, `dist/xvrelay.exe` and `dist/xvrelay-new.exe` are
+two names for the same file — build/sync **both**, and compare `sha256sum`
+before restarting a running relay.
 
-### 3. Cờ khởi động
+### 3. Startup flags
 
 ```
--addr <host:port>     relay listener, hoặc BDS khi có -direct
--direct               coi -addr là BDS thật (transport=raknet), không qua relay
--proto <id>           protocol của client: 685 | 1001 | 2168 | 2169 | 2193 | 2225
--game-version <str>   ép ClientData.GameVersion (mặc định: version của codec đã chọn)
--auto                 JOIN NGAY khi khởi động  ← bắt buộc nếu không có lệnh "join"
--name <tên>           tên hiển thị, <= 16 ký tự, không bắt đầu bằng số
--script <file.jsonl>  kịch bản; không có thì đọc stdin
--json <file.json>     ghi report cuối ra file
--duration <dur>       tự quit sau khoảng thời gian (bật assertion no_early_disconnect)
--spawn-timeout <dur>  timeout cho dial + DoSpawn (mặc định 20s)
--item-log <n>         số dòng log ITEM_VISIBLE (0 = tắt, âm = tất cả)
--live-item-registry   resolve item theo GameData của server (Geyser/custom item)
--legacy-auth          chuỗi JWT offline cho BDS cũ (1.21.x / 1.26.x đầu)
--no-input             tắt vòng PlayerAuthInput (bisect)
--no-subchunk          tắt SubChunkRequest (bisect)
--no-ack               không set InputFlagClientAckServerData (bisect)
--input-flags          set cờ jump/sneak/sprint trong PlayerAuthInput (bisect)
--craft-standalone     gửi ItemStackRequest thành packet riêng (bisect)
--nofail               luôn exit 0 dù assertion fail
--v                    log packet verbose
+-addr <host:port>     relay listener, or BDS when -direct is set
+-direct               treat -addr as a real BDS (transport=raknet), no relay
+-proto <id>           client protocol: 685 | 1001 | 2168 | 2169 | 2193 | 2225
+-game-version <str>   force ClientData.GameVersion (default: version of the chosen codec)
+-auto                 JOIN IMMEDIATELY at startup  <- required when the script has no "join" command
+-name <name>          display name, <= 16 chars, must not start with a digit
+-script <file.jsonl>  script; reads stdin when omitted
+-json <file.json>     write the final report to a file
+-duration <dur>       auto-quit after this duration (enables the no_early_disconnect assertion)
+-spawn-timeout <dur>  timeout for dial + DoSpawn (default 20s)
+-item-log <n>         number of ITEM_VISIBLE log lines (0 = off, negative = all)
+-live-item-registry   resolve items against the server's GameData (Geyser/custom items)
+-legacy-auth          offline JWT chain for older BDS builds (1.21.x / early 1.26.x)
+-no-input             disable the PlayerAuthInput loop (bisect)
+-no-subchunk          disable SubChunkRequest (bisect)
+-no-ack               do not set InputFlagClientAckServerData (bisect)
+-input-flags          set jump/sneak/sprint flags in PlayerAuthInput (bisect)
+-craft-standalone     send ItemStackRequest as its own packet (bisect)
+-nofail               always exit 0 even when assertions fail
+-v                    verbose packet logging
 ```
 
-**Bẫy #1:** thiếu `-auto` và script không có `{"cmd":"join"}` ⇒ bot không kết nối gì cả,
-report ra `packets_total=0, spawned=false` và trông như relay hỏng.
+**Trap #1:** without `-auto` and without a `{"cmd":"join"}` line in the script,
+the bot connects to nothing, reports `packets_total=0, spawned=false`, and looks
+like a broken relay.
 
-### 4. Định dạng script
+### 4. Script format
 
-Mỗi dòng một object JSON. Mỗi lệnh trả về **một dòng JSON** (`{"ok":...,"cmd":...,"detail":...}`),
-nên có thể pipe từ shell. Dòng bắt đầu bằng `//` là comment.
+One JSON object per line. Each command returns **one JSON line**
+(`{"ok":...,"cmd":...,"detail":...}`), so output can be piped from a shell.
+Lines starting with `//` are comments.
 
 ```jsonl
 {"cmd":"wait","ms":12000}
@@ -78,131 +83,144 @@ nên có thể pipe từ shell. Dòng bắt đầu bằng `//` là comment.
 {"cmd":"quit"}
 ```
 
-### 5. Bảng lệnh
+### 5. Command table
 
-| Lệnh | Field | Ghi chú |
+| Command | Fields | Notes |
 |---|---|---|
-| `join` | `addr`,`direct`,`proto`,`name` | thay cho `-auto` |
-| `wait` | `ms` | dừng và chờ; chết kết nối thì trả lỗi |
-| `move` | `x`,`y`,`z` | đặt vị trí, áp ở `PlayerAuthInput` kế tiếp |
+| `join` | `addr`,`direct`,`proto`,`name` | alternative to `-auto` |
+| `wait` | `ms` | pause and wait; errors when the connection dies |
+| `move` | `x`,`y`,`z` | set position, applied at the next `PlayerAuthInput` |
 | `look` | `yaw`,`pitch` | |
-| `jump` | — | bật cờ nhảy cho tick sau |
+| `jump` | — | set the jump flag for the next tick |
 | `sneak`,`sprint` | `on` | |
-| `chat` | `message` | gửi `Text` |
-| `command` | `message`,`version`,`origin` | gửi `CommandRequest`; `origin` = `identity`\|`nil`\|`random` |
-| `openworkbench` | — | đặt crafting table + click, **chờ `ContainerOpen`** rồi mới OK |
+| `chat` | `message` | sends `Text` |
+| `command` | `message`,`version`,`origin` | sends `CommandRequest`; `origin` = `identity`\|`nil`\|`random` |
+| `openworkbench` | — | place crafting table + click, **wait for `ContainerOpen`** before OK |
 | `hotbar` | `slot` | |
-| `blockid` | — | tra runtime ID của block đã biết |
-| `click` | `bx`,`by`,`bz`,`face`,`action_type`,`block_runtime_id` | click block; `block_runtime_id` bắt buộc đúng, 0 = air bị bỏ qua im lặng |
-| `form` | `form_id`,`response` | trả `ModalFormResponse` |
+| `blockid` | — | look up the runtime ID of a known block |
+| `click` | `bx`,`by`,`bz`,`face`,`action_type`,`block_runtime_id` | click a block; `block_runtime_id` must be exact, 0 = air is silently skipped |
+| `form` | `form_id`,`response` | replies with `ModalFormResponse` |
 | `assert` | `metric`,`op`,`value` | `op`: `==` `!=` `>` `>=` `<` `<=` |
-| `recipes` | `item` | tìm `RecipeNetworkID` theo tên output |
-| `craft` | xem dưới | dựng request craft đầy đủ |
+| `recipes` | `item` | find `RecipeNetworkID` by output name |
+| `craft` | see below | builds a full craft request |
 | `creative` | `item`,`pad` | `CraftCreative` (1 item) |
-| `collect` | `count` | Take từ CreatedOutput → inventory |
-| `invmove` | `slot`,`dst`,`count`,`net` | Take trong inventory |
-| `openinv` | — | `Interact(OpenInventory)` — **không** mở screen thật |
-| `gridfill` | `slot`,`count` | inventory → cursor |
-| `gridlift` | `slot` | cursor → inventory |
+| `collect` | `count` | Take from CreatedOutput into inventory |
+| `invmove` | `slot`,`dst`,`count`,`net` | Take inside inventory |
+| `openinv` | — | `Interact(OpenInventory)` — does **not** open a real screen |
+| `gridfill` | `slot`,`count` | inventory -> cursor |
+| `gridlift` | `slot` | cursor -> inventory |
 | `cursor` | — | `ServerboundCursorItemDrag` |
-| `gridput` | `slot`,`count`,`dst`,`out` | inventory → slot grid; `out` = `take`\|`place` |
-| `gridtop` | `slot` | Place cursor → slot grid |
-| `raw` | `hex`,`id` | **gửi byte thô** dưới dạng `packet.Unknown`; cách duy nhất bisect từng byte |
-| `trace` | `id` | in payload thô của packet (0 = tất cả) |
-| `dump` | — | in snapshot hiện tại |
-| `quit` | — | đóng và ghi report |
+| `gridput` | `slot`,`count`,`dst`,`out` | inventory -> grid slot; `out` = `take`\|`place` |
+| `gridtop` | `slot` | Place cursor -> grid slot |
+| `raw` | `hex`,`id` | **send raw bytes** as `packet.Unknown`; the only way to bisect byte by byte |
+| `trace` | `id` | print the raw payload of a packet (0 = all) |
+| `dump` | — | print the current snapshot |
+| `quit` | — | close and write the report |
 
-**`craft` — các field:**
+**`craft` fields:**
 
 ```
-item      tên output (substring)        recipe  RecipeNetworkID (nếu biết)
-mode      "auto" (recipe book) | "craft" (grid, mặc định)
-count     NumberOfCrafts (mặc định 1)
-consume   số lượng trong action Consume  total  tổng Place
-results   số item trong CraftResults (âm = list rỗng)
-grid      slot crafting-input mà Consume trỏ tới
-skipresults  bỏ action CraftResults
-cursor    đưa output lên cursor thay vì slot trống
-stages    cắt request còn N action đầu (bisect)
-out       "take" (mặc định) | "place"
-pad       thêm N filter string rỗng (1 byte mỗi cái)
+item      output name (substring)       recipe  RecipeNetworkID (when known)
+mode      "auto" (recipe book) | "craft" (grid, default)
+count     NumberOfCrafts (default 1)
+consume   amount in the Consume action  total   total Place amount
+results   items in CraftResults (negative = empty list)
+grid      crafting-input slot that Consume points to
+skipresults  omit the CraftResults action
+cursor    put output on the cursor instead of an empty slot
+stages    truncate the request to the first N actions (bisect)
+out       "take" (default) | "place"
+pad       append N empty filter strings (1 byte each)
 ```
 
-### 6. Assertion tự động
+### 6. Automatic assertions
 
-Report cuối tự kiểm: `spawn`, `item_registry`, `level_chunk`, `decode_errors`,
-`send_errors`, `auth_input`, `no_early_disconnect` (nếu có `-duration`),
-`subchunk_replies`, `command_failures`, `items_decoded`, `items_visible`,
-`items_no_air_loss`, `items_no_unknown_id`. `ok=false` nếu bất kỳ cái nào fail.
+The final report self-checks: `spawn`, `item_registry`, `level_chunk`,
+`decode_errors`, `send_errors`, `auth_input`, `no_early_disconnect` (when
+`-duration` is set), `subchunk_replies`, `command_failures`, `items_decoded`,
+`items_visible`, `items_no_air_loss`, `items_no_unknown_id`. `ok=false` if any
+of them fails.
 
-Metric dùng được trong `assert` (từ `dump`/snapshot): `spawned`, `alive_ms`, `proto`,
-`auth_input`, `chunk_requests`, `window_id`, `container_type`, `craft_requests_sent`,
-`craft_responses`, `craft_last_status`, `craft_statuses`, `items_visible`,
-`items_unknown`, `items_lost`, `item_registry_match`, `packets_*`, `sent_*`,
-`position`, `world_name`, `disconnect_reason`.
+Metrics usable in `assert` (from `dump`/snapshot): `spawned`, `alive_ms`,
+`proto`, `auth_input`, `chunk_requests`, `window_id`, `container_type`,
+`craft_requests_sent`, `craft_responses`, `craft_last_status`, `craft_statuses`,
+`items_visible`, `items_unknown`, `items_lost`, `item_registry_match`,
+`packets_*`, `sent_*`, `position`, `world_name`, `disconnect_reason`.
 
-### 7. Công thức dùng thật
+### 7. Proven recipes
 
-**Smoke test join (chiều bất kỳ):**
+**Join smoke test (either direction):**
 ```bash
 ./dist/clientclone.exe -addr 127.0.0.1:<port> -proto <id> -auto \
   -name Smoke -script cmd/clientclone/scripts/rev-join-685.jsonl \
   -json /d/tmp/bot.json -item-log 0
 ```
 
-**So relay với host thật (cô lập lỗi relay vs lỗi codec):**
-chạy đúng script đó hai lần, một lần qua relay, một lần `-direct -addr <bds>`.
-Hai bên cùng fail ⇒ lỗi codec. Chỉ bên relay fail ⇒ lỗi relay.
+**Compare relay vs real host (separate relay faults from codec faults):**
+run the exact same script twice, once through the relay and once with
+`-direct -addr <bds>`. Both sides fail => codec fault. Only the relay side
+fails => relay fault.
 
-**Bisect từng byte:** dùng `{"cmd":"raw","hex":"...","id":77}`. Payload đi thẳng ra socket,
-không qua marshal. Đây là cách duy nhất chứng minh host muốn byte gì.
+**Bisect byte by byte:** use `{"cmd":"raw","hex":"...","id":77}`. The payload
+goes straight to the socket, bypassing marshal. This is the only way to prove
+what byte sequence the host wants.
 
-**Trace packet 2 chiều:** `-dumpc2h <ids>` trên relay (hex phía host) và
-`{"cmd":"trace","id":<id>}` trên bot (payload đã gửi).
+**Trace packets in both directions:** `-dumpc2h <ids>` on the relay (host-side
+hex) and `{"cmd":"trace","id":<id>}` on the bot (sent payload).
 
-### 8. Bẫy đã đo được — đừng đoán lại
+### 8. Measured traps — do not re-guess these
 
-1. **`ItemStackRequest` standalone giết session ở host 685.** Request phải nằm trong
-   `PlayerAuthInput`. Vì vậy `craft-standalone` chỉ là cờ bisect, mặc định tắt.
-2. **`PlayerAuthInput` bị host 685 kiểm tra độ dài CHÍNH XÁC.** Thiếu/thừa 1 byte là mất kết nối.
-3. **685 không có `NumberOfCrafts`** trong `CraftRecipe` (chỉ từ 686). `CraftResults.TimesCrafted`
-   là field duy nhất còn mang được count.
-4. **`CraftResults` là action deprecated**; bỏ nó vẫn là một craft hợp lệ (`skipresults`).
-5. **Container ID:** hotbar=28, inventory=29, CraftingInput=13, Cursor=59, CreatedOutput=60
-   (slot kết quả 50). Grid 2×2 = 28..31, grid 3×3 = 32..40. **12** chỉ là window của
-   `InventoryContent` — dùng 12 là sai.
-6. **Craft 3×3 cần screen thật.** Không có `ContainerOpen` thì host trả 50
-   `FailedToValidateDstSlot`. `openinv` chỉ gửi `Interact(OpenInventory)` — đủ để container
-   của người chơi được coi là đang mở (cursor 59 + grid 28..31 dùng được), **không** tạo
-   screen crafting table. `openworkbench` phải chờ `ContainerOpen` rồi mới báo OK —
-   click ở y=78 im lặng, y=80 mới mở.
-7. **Click block cần `BlockRuntimeID` thật.** id 0 (air) bị bỏ qua không báo lỗi.
-8. **Request-mode chunk:** codec 685 giữ sentinel `0xFFFFFFFE`/`0xFFFFFFFF` trong
-   `SubChunkCount` sau khi đọc. Gate "chunk rỗng" phải là
-   `SubChunkCount == 0 || SubChunkCount >= 0xFFFFFFFE`, **không** chỉ `== 0`.
-   **Đừng sửa trong codec** — `xvrelay/main.go` dùng chính sentinel đó cho
-   `normaliseSubChunkLimit()` (+1 sub-chunk chống lỗi terrain).
-9. **Verdict craft của BDS 1.21.0.03 không tất định.** Cùng một request lúc trả `status=7`,
-   lúc drop. Không được suy ra "thiếu byte" chỉ từ status.
-10. **`/command` chết ở chiều 685-client → 2225-host** (packet 77, violation
-    "Command exceeds maximum size of 512 characters"). Đã loại trừ relay và đã thử 10 layout.
-    Chiều ngược lại (2225-client → 685-host) chạy bình thường.
-11. **Bash:** `"$VAR$00"` biến `$00` thành positional parameter ⇒ hex rác. Luôn đặt tên
-    `${Z1}` cho các byte literal.
+1. **A standalone `ItemStackRequest` kills the session on a 685 host.** The
+   request must live inside `PlayerAuthInput`. That is why `-craft-standalone`
+   is only a bisect flag and defaults to off.
+2. **`PlayerAuthInput` is length-checked EXACTLY by a 685 host.** One byte
+   short or one byte long and the connection drops.
+3. **685 has no `NumberOfCrafts`** in `CraftRecipe` (only from 686).
+   `CraftResults.TimesCrafted` is the only field still carrying the count.
+4. **`CraftResults` is a deprecated action**; omitting it is still a valid
+   craft (`-skipresults`).
+5. **Container IDs:** hotbar=28, inventory=29, CraftingInput=13, Cursor=59,
+   CreatedOutput=60 (result slot 50). Grid 2x2 = 28..31, grid 3x3 = 32..40.
+   **12** is only the `InventoryContent` window — using 12 is wrong.
+6. **3x3 crafting needs a real screen.** Without `ContainerOpen` the host
+   returns 50 `FailedToValidateDstSlot`. `openinv` only sends
+   `Interact(OpenInventory)` — enough for the player's own container to count
+   as open (cursor 59 + grid 28..31 usable), but it does **not** create a
+   crafting-table screen. `openworkbench` must wait for `ContainerOpen` before
+   reporting OK — a click at y=78 silently does nothing, y=80 opens.
+7. **Block clicks need a real `BlockRuntimeID`.** ID 0 (air) is skipped
+   silently.
+8. **Request-mode chunk:** the 685 codec keeps the `0xFFFFFFFE`/`0xFFFFFFFF`
+   sentinels in `SubChunkCount` after reading. The "empty chunk" gate must be
+   `SubChunkCount == 0 || SubChunkCount >= 0xFFFFFFFE`, **not** just `== 0`.
+   **Do not fix this in the codec** — `xvrelay/main.go` uses that very sentinel
+   for `normaliseSubChunkLimit()` (+1 sub-chunk to avoid terrain faults).
+9. **BDS 1.21.0.03 craft verdicts are non-deterministic.** The same request
+   sometimes returns `status=7`, sometimes it is dropped. Do not infer a
+   "missing byte" from a single status.
+10. **`/command` dies in the 685-client -> 2225-host direction** (packet 77,
+    violation "Command exceeds maximum size of 512 characters"). The relay has
+    been ruled out and 10 layouts have been tried. The reverse direction
+    (2225-client -> 685-host) works normally.
+11. **Bash:** `"$VAR$00"` turns `$00` into a positional parameter => garbage
+    hex. Always name byte literals `${Z1}`.
 
-### 9. Cách báo cáo kết quả
+### 9. How to report results
 
-- Trích **số đo** (`packets=`, `SubChunk=`, `items=`, `status=`), không nói "có vẻ chạy".
-- Tách rõ **đã kiểm chứng** và **chưa kiểm chứng**.
-- Một assertion pass không có nghĩa là đúng: lần chạy đầu ở chiều ngược đã pass 11/11
-  trong khi client nhìn vào world rỗng (`SubChunk=0`). Luôn đọc cả `SubChunk` và
-  `items_visible`, đừng chỉ đọc `ok=true`.
-- Kết luận "không thể" phải kèm số đo; đo được thì đừng viết "bất khả".
+- Quote **measurements** (`packets=`, `SubChunk=`, `items=`, `status=`); never
+  say "seems to work".
+- Separate **verified** from **unverified** explicitly.
+- One passing assertion does not mean correct: the first reverse-direction run
+  passed 11/11 while the client was staring at an empty world (`SubChunk=0`).
+  Always read `SubChunk` and `items_visible`, never just `ok=true`.
+- A claim of "impossible" must carry measurements; if something was measured,
+  do not write "impossible".
 
 ---
 
-## Ghi chú cho người dùng prompt
+## Notes for the prompt author
 
-- File này cố tình chỉ chứa thứ **đã đo**, không chứa suy đoán. Nếu agent tìm ra bẫy mới,
-  thêm vào mục 8 kèm ngày và số đo.
-- Phần lớn bẫy ở mục 8 đến từ việc tin vào `ok=true` hoặc tin vào thông báo lỗi generic của BDS.
+- This file intentionally contains only **measured** facts, no guesses. If an
+  agent finds a new trap, add it to section 8 with a date and measurements.
+- Most traps in section 8 came from trusting `ok=true` or trusting BDS's
+  generic error messages.

@@ -1,5 +1,5 @@
-// Smoke cho 1.20.x — dùng cho cả 2 chiều. Chỉ join/spawn + chat + jump.
-// Không dùng slash command (packet 77 có lỗi đã biết ở chiều ngược).
+// Smoke test for 1.20.x — works in both directions. Join/spawn + chat + jump only.
+// No slash commands (packet 77 has a known reverse-direction issue).
 {"cmd":"wait","ms":12000}
 {"cmd":"assert","metric":"spawned","op":"==","value":true}
 {"cmd":"assert","metric":"packet_LevelChunk","op":">","value":0}

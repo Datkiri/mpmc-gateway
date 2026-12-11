@@ -870,7 +870,7 @@ func (p clientVersionProtocol) ConvertFromLatest(pk packet.Packet, conn *minecra
 			// block, so the client renders the world one layer lower and without its
 			// grass/snow surface: it stands on the top face of the last sub-chunk it
 			// received. Chunks whose surface sits high inside the lost sub-chunk lose
-			// visible terrain (the user's "chỗ load được chỗ không"); chunks where the
+			// visible terrain ("some spots load, some don't"); chunks where the
 			// surface is the only block in it lose ~1 block and look almost fine. That
 			// is why breaking a block appeared to fix the spot: the resulting UpdateBlock
 			// put geometry back into a chunk the client considered complete.
@@ -2319,7 +2319,7 @@ func discoverWorlds(ctx context.Context, timeout time.Duration, ingress lansigna
 		sharedPort = false
 	} else if len(localPorts) > 0 {
 		addr = "0.0.0.0:0"
-		slog.Info("xvrelay: Minecraft local giữ UDP port ⇒ probe trực tiếp",
+		slog.Info("xvrelay: local Minecraft holds the UDP port => probing directly",
 			"ports", mcport.Describe(localPorts))
 	}
 	extra := probeTargetsFor(localPorts)
@@ -3105,7 +3105,7 @@ func decodeStartGameFile(path string) {
 	for _, e := range sg.Experiments {
 		exps = append(exps, e.Name)
 	}
-	slog.Info("StartGame trong file", "path", path, "len", len(b),
+	slog.Info("StartGame from file", "path", path, "len", len(b),
 		"levelID", sg.LevelID, "worldName", sg.WorldName,
 		"serverID", sg.ServerID, "worldID", sg.WorldID, "ownerID", sg.OwnerID,
 		"scenarioID", sg.ScenarioID,

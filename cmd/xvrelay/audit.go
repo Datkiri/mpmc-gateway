@@ -511,7 +511,7 @@ func auditRespawn(pk *packet.Respawn) {
 
 // ── Combat audit ────────────────────────────────────────────────────────────────
 //
-// Reported symptom, 2026-12-02: "nhảy lên đánh không thấy crit dame". A critical hit
+// Reported symptom, 2026-12-02: "jump-attack shows no crit damage". A critical hit
 // in Bedrock is decided SERVER-side from the player's simulated vertical velocity, and
 // the client announces it with Animate(AnimateActionCriticalHit). So there are exactly
 // two places it can break, and they are distinguishable:
@@ -639,7 +639,7 @@ func auditMovementAttr(pk *packet.UpdateAttributes) {
 
 // ── Crafting audit ──────────────────────────────────────────────────────────────
 //
-// Reported symptom, 2026-11-25: "lỗi chế tạo". Crafting is a handshake that can break in
+// Reported symptom, 2026-11-25: "crafting is broken". Crafting is a handshake that can break in
 // four places which all look the same in game: the client never sends a request, the
 // request arrives unparseable (wire layout), the host rejects it (Status != 0), or the
 // host accepts but the client reverts the result. These two hooks separate them.

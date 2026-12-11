@@ -26,7 +26,7 @@ import (
 // So a modern client sends the request with bit 36 CLEAR, and an encoder that keys on the
 // flag alone writes neither the request nor the bit: the craft vanishes between client and
 // host with no error on either side. That is the exact shape of the reported symptom,
-// "chế tạo không được và không có lỗi gì".
+// "crafting does not work and there is no error".
 //
 // The fix promotes Optional presence into the flag on the write path. This test pins it.
 

@@ -812,7 +812,7 @@ func TestExplicitCustomHashSurvivesBothDirections(t *testing.T) {
 	}
 }
 
-// TestClientCodecDoesNotDropOtherC2HFamilies closes the "vân vân" gap from the
+// TestClientCodecDoesNotDropOtherC2HFamilies closes the "etc." gap from the
 // live GUI log: an adapter that returns an EMPTY slice from ConvertToLatest
 // drops the packet at read time, so it never appears in the relay tally. Two
 // families were already fixed (UseItem transactions + prediction sync); this

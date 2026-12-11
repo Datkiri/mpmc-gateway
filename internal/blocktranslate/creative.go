@@ -20,7 +20,7 @@ import (
 // `Groups == nil` with every item at `GroupIndex == 0`. The client then has no group
 // to place any item in, and the creative screen renders its tab strip (which the UI
 // draws itself) over a completely EMPTY grid. That is exactly the reported
-// "giao diện sáng tạo cũng chả có gì" symptom, and it is an H->C bug: the items were
+// "creative inventory shows nothing" symptom, and it is an H->C bug: the items were
 // delivered, they just had no bucket to land in.
 type CreativeInventory struct {
 	// Groups is the target-era tab list, with icons resolved to target item stacks.
