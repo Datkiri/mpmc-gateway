@@ -18,8 +18,13 @@ without patching the game, without a modified APK, and without everyone installi
 > Remaining live gaps are listed honestly there — container-open on a RakNet
 > BDS, the reverse 589 smoke, and verbose content-log triage are still open.
 
-Thirteen older protocol families are selectable (685–975, 1001, 2168, 2169, 2193, 2225).
-The eight newly integrated historical families have live custom-client coverage against BDS 1.26.60.6; their historical-host paths remain experimental.
+In total **29 protocol IDs** are selectable: the 1.20.x family (`589`–`671`),
+the 1.21.x–1.26.x historical families (`685`, `712`, `729`, `748`, `766`, `776`,
+`786`, `800`, `818`, `827`, `844`, `859`, `898`, `924`, `944`, `975`), and
+`1001` / `2168` / `2169` / `2193` / `2225` (native). The eight 2026-11 historical
+families have live custom-client coverage against BDS 1.26.60.6; their
+historical-host paths remain experimental. See [Supported versions](#supported-versions)
+for the per-protocol scope table.
 
 It works as a small Go proxy: the client connects to the relay using its own protocol, the relay
 talks to the LAN world using the host's protocol, and packets are re-encoded and block palettes are
@@ -104,7 +109,8 @@ This project is an experiment in doing exactly that, out in the open:
 - translate the **packet stream** between two Bedrock protocols, both directions;
 - translate **block palettes** in `SubChunk` (v8/v9), inline `LevelChunk`, `UpdateBlock`,
   `UpdateBlockSynced`, `UpdateSubChunkBlocks`, and the reverse direction for clicked/broken blocks;
-- translate the **item registry** using pinned tables for all thirteen selectable families;
+- translate the **item registry** using pinned tables for every selectable
+  family (29 protocol IDs, `589`–`2225`);
   see [Block and item translation](#block-and-item-translation);
 - keep everything else as close to "just forward the bytes" as possible, so behaviour stays
   predictable and failures are visible in the log instead of silently corrupting the world.
@@ -123,7 +129,7 @@ Test topology: native/custom client → LAN signaling UDP 8555 (broadcast destin
 
 Eight historical adapters were integrated with native-2225 semantic block/item registries. Both custom clients now accept exact login versions through `-game-version`. Protocols 748/766 recover the item identity table from received `StartGame` bytes, because the pinned readers otherwise discard it; component definitions are merged without replacing observed wire IDs.
 
-The final relay build was tested serially on `127.0.0.1:19165`, forwarding to the existing BDS 1.26.60.6 on `127.0.0.1:19132`. Fourteen five-second sessions covered all thirteen selectable families. Every row spawned, received **385 LevelChunk packets**, matched its pinned item identity table, sent **99–100 PlayerAuthInput packets**, and reported **zero decode/send errors, zero observed AIR-loss entries and zero unknown item IDs**.
+The final relay build was tested serially on `127.0.0.1:19165`, forwarding to the existing BDS 1.26.60.6 on `127.0.0.1:19132`. Fourteen five-second sessions covered all thirteen families selectable **at that time** (2026-11-17; the 1.20.x family and the 685–859 families were added later — see [1.20.x support](#120x-support-2026-12)). Every row spawned, received **385 LevelChunk packets**, matched its pinned item identity table, sent **99–100 PlayerAuthInput packets**, and reported **zero decode/send errors, zero observed AIR-loss entries and zero unknown item IDs**.
 
 | Protocol | Exact client version tested | Item table | Stacks decoded / visible |
 | --- | --- | --- | --- |
@@ -210,10 +216,18 @@ Protocol IDs, not marketing versions — a build can share a protocol ID and sti
 | `649` | 1.20.60 – 1.20.62 | 1.20 client + host (live measured both directions) |
 | `662` | 1.20.70 – 1.20.73 | 1.20 client + host |
 | `671` | 1.20.80 – 1.20.81 | 1.20 client + host (live measured forward) |
+| `685` | 1.21.0 | historical client; host experimental |
+| `712` | 1.21.20 | historical client; host experimental |
+| `729` | 1.21.30 – 1.21.31 | historical client; host experimental |
 | `748` | 1.21.40, 1.21.41, 1.21.43, 1.21.44 | historical client; host experimental |
 | `766` | 1.21.50 – 1.21.51 | historical client; host experimental |
+| `776` | 1.21.60 | historical client; host experimental |
+| `786` | 1.21.70 | historical client; host experimental |
+| `800` | 1.21.80 | historical client; host experimental |
+| `818` | 1.21.90 | historical client; host experimental |
 | `827` | 1.21.100 – 1.21.102 | historical client; host experimental |
 | `844` | 1.21.110 – 1.21.114 | historical client; host experimental |
+| `859` | 1.21.120 | historical client; host experimental |
 | `898` | 1.21.130 – 1.21.132 | historical client; host experimental |
 | `924` | 1.26.0 – 1.26.3 | historical client; host experimental |
 | `944` | 1.26.10 – 1.26.14 | historical client; host experimental |
@@ -229,7 +243,7 @@ interchangeable: a Bedrock client refuses a server whose `GameVersion` is older 
 (measured: a 1.26.52 client handed `1.26.50` crashes itself after ~0.3 s), so the relay overrides
 `StartGame.GameVersion` with the client's real string.
 
-Protocol selection is automatic by default: the relay reads the host's protocol from LAN discovery (`ServerData` v5/v6/v7), and if necessary probes `2225 → 2193 → 2169 → 1001 → 2168 → 975 → 944 → 924 → 898 → 844 → 827 → 766 → 748`. Selection availability is not an all-pairs test result; the historical-host paths carry the limitations above. The 1.20.x IDs (`589`–`671`) are selected explicitly with `-client-proto` / `-host-proto` (see [Flags](#flags)).
+Protocol selection is automatic by default: the relay reads the host's protocol from LAN discovery (`ServerData` v5/v6/v7), and if necessary probes `2225 → 2193 → 2169 → 1001 → 2168 → 975 → 944 → 924 → 898 → 859 → 844 → 827 → 818 → 800 → 786 → 776 → 766 → 748 → 729 → 712 → 685` (`hostProtoProbeOrder` in `cmd/xvrelay/main.go`). Selection availability is not an all-pairs test result; the historical-host paths carry the limitations above. `-client-proto auto` accepts the 21 IDs `685,712,729,748,766,776,786,800,818,827,844,859,898,924,944,975,1001,2168,2169,2193,2225` (`autoClientProtocols`); the 1.20.x IDs (`589`–`671`) are **not** in `auto` and are selected explicitly with `-client-proto` / `-host-proto` (see [Flags](#flags)).
 
 See [1.26.60 / protocol 2225](#12660--protocol-2225) for what "native" means after the upgrade: the
 engine still translates the non-native selectable families, but its internal palette/item tables now come from
@@ -427,7 +441,7 @@ go build -buildvcs=false -o dist/selfcheck ./cmd/selfcheck
 ./dist/selfcheck -addr 127.0.0.1:19164 -proto 1001 -interactions -soak 8s -json dist/selfcheck-interactions.json -v
 ```
 
-Useful flags: `-proto` (`1001|2168|2169|2193|2225`), `-reconnect N`, `-soak <duration>`,
+Useful flags: `-proto` (`748|766|827|844|898|924|944|975|1001|2168|2169|2193|2225` — note `selfcheck` stops at `748`; for 1.20.x clients use `clientclone -proto 589..671`), `-reconnect N`, `-soak <duration>`,
 `-spawn-timeout`, `-json <path>`, `-v`, `-interactions`. For `-lan-join`: `-lan-addr` (default
 `127.0.0.1:7551`), `-network-id` (skip discovery), `-lan-timeout`. `-lan-join` requires the
 relay to run with `-listen-nethernet`; `-addr` is ignored. It exits non-zero when any assertion
@@ -472,23 +486,31 @@ the spawn-prefix gate are per-session, keyed by connection.
   the `v1_26_50`+ adapters consume. `1001` (1933), `2169` (1976) and `2193` (2076) are built from
   the corresponding `go-multiversion` `vanilla_items.nbt` snapshots via
   `mapping.NewItemMapper(native, target).TargetEntries()`. `2168` shares `2169` because
-  `v1_26_44.NewWithRegistries` delegates to `v1_26_45`. A test asserts each table is byte-for-byte
-  the name/ID mapping its registry-aware codec emits; `TestNative2225RegistryPinsData` pins all
-  five counts and the hashed 2225 palette.
+  `v1_26_44.NewWithRegistries` delegates to `v1_26_45`. The 1.20.x tables (`589`–`671`) are the
+  legacy shape instead: `map[string]int32` read from each `data/vXXX.Items()`
+  (`item_runtime_ids.nbt`), **not** the 776+ `ItemEntry` resolver — recovered counts
+  1296/1328/1392/1392/1461/1461/1531/1568 matching the pinned snapshots. A test asserts each
+  table is byte-for-byte the name/ID mapping its registry-aware codec emits;
+  `TestNative2225RegistryPinsData` pins all five counts and the hashed 2225 palette.
 - Which table goes into `GameData.Items` depends on the client codec. A **registry-aware** codec
-  (`1001`, `2168`, `2169` and now `2193` — all built with `NewWithRegistries`) translates
+  (every non-native family built with `NewWithRegistries` — `589`–`671`, `685`–`975`,
+  `1001`, `2168`, `2169`, `2193` in `registryAwareCodec()`) translates
   `ItemRegistry` itself and expects the **native `2225`** table as input — feeding it the client's
   own table makes `ValidateNativeEntries` fail and the packet is dropped. A **registry-less** codec
   (the plain `New()` fallback behind `-map-gameplay-items=false`, and the native `2225` default
   protocol) passes it through, so it must be handed the client's own table.
-  `clientItemRegistry()` implements that rule; both branches are tested in `item_registry_test.go`
-  and `item_gameplay_test.go`.
+  `clientItemRegistry()` implements that rule (it also recovers legacy
+  `StartGame`-embedded tables via `internal/versioncodec` for 589–766, where the
+  pinned reader would otherwise discard them); both branches are tested in `item_registry_test.go`
+  and `item_gameplay_test.go`. **`adapterHasRegistry()` must list every 1.20 ID** —
+  forgetting one silently sends the wrong table to that codec.
 - The registry-aware codecs also translate item runtime IDs **inside gameplay packets**, in both
   directions, not just the advertised registry. Historical offline measurement on the
   **2193-native** build: 259 item names carry different `2193`/`2169` IDs (1717 are identical),
   `minecraft:apple` maps `882 → 878` and back `878 → 882` (`1001` uses `285`), and `plain New()`
   leaves `882` untouched. On the 2225-native build the same remapping applies to
-  `1001`/`2168`/`2169`/`2193`; `2225` is the identity control. `item_gameplay_test.go` pins a
+  `1001`/`2168`/`2169`/`2193` (and, via `NewWithRegistries`, to the 1.20.x and 1.21.x
+  families); `2225` is the identity control. `item_gameplay_test.go` pins a
   **six-packet smoke subset** (including `ItemRegistry`); `semantic_coverage_test.go` measures the
   real coverage: **10 stack-carrying packet families (8 H2C + 2 C2H) + the `ItemRegistry` table**
   are remapped by the registry-aware adapters. An unknown runtime ID is not dropped but replaced by
@@ -550,9 +572,12 @@ Do **not** "simplify" this back to forwarding the host value — re-run the worl
 | `-timeout` | `20s` | LAN discovery window |
 | `-client-proto` | `auto` | force the client-side protocol (`589`/`594`/`618`/`622`/`630`/`649`/`662`/`671`/`685`/`712`/`729`/`748`/`766`/`776`/`786`/`800`/`818`/`827`/`844`/`859`/`898`/`924`/`944`/`975`/`1001`/`2168`/`2169`/`2193`/`2225`); `auto` accepts all supported families |
 | `-host-proto` | `auto` | force the host-side protocol (same ID set as `-client-proto`) |
-| `-host-legacy-auth` | `false` | use the legacy offline JWT chain needed by some older BDS hosts (e.g. 1.21.40/1.21.50) that reject the modern self-signed chain |
+| `-host-legacy-auth` | `false` | use the legacy offline JWT chain needed by older BDS hosts (1.20.x reverse, 1.21.40/1.21.50…) that reject the modern self-signed chain; **mandatory** for reverse BDS 1.20 |
 | `-host-raknet` | *(off)* | dial the host directly over RakNet (`host:port`), skipping LAN discovery — for a BDS with `transport=raknet` and the self-check harness |
-| `-map-gameplay-items` | `true` | build historical registry-aware codecs (`748`/`766`/`827`/`844`/`898`/`924`/`944`/`975`/`1001`/`2168`/`2169`/`2193`) with `NewWithRegistries` so supported item IDs inside gameplay packets are translated; `false` restores plain `New()` for bisect |
+| `-map-gameplay-items` | `true` | build historical registry-aware codecs (`589`–`671`, `685`–`975`, `1001`/`2168`/`2169`/`2193`) with `NewWithRegistries` so supported item IDs inside gameplay packets are translated; `false` restores plain `New()` for bisect |
+| `-dumpc2h <ids>` | *(off)* | log the hex of the given packet IDs in the client→host direction, marshalled with the host codec (e.g. `-dumpc2h 77` for `CommandRequest`, `147` for `ItemStackRequest`); proves whether the old-protocol adapter actually ran |
+| `-dumpwire <ids>` | *(off)* | write the payload **sent to the client** for the given packet IDs to `log/wire-<id>-<ts>.bin` for decoding with a real client codec |
+| `-dumpsubchunk` / `-dumpstartgame` / `-decodefile` | *(off)* | write one host/client `SubChunk` pair + wire bytes / the client-bound `StartGame` payload to a file; decode a `StartGame` payload from a file and exit |
 | `-trace` | `40` | print the first N packet names per direction, `0` = off |
 | `-dial-timeout` | `60s` | max time to dial the host, resource-pack download included |
 | `-startgame` | `raw` | `raw` = replay the host's original bytes when the wire matches, `rebuild` = re-encode |
@@ -576,6 +601,16 @@ off" does **not** prove `X` was the cause — a client that receives no terrain 
 
 Honest scope, because "it builds" and "it works" are different claims.
 
+- **1.20.x family (2026-12, measured):** forward `671` and `649` clients
+  through the relay into BDS 1.26.60 spawn with the exact GameData counts
+  (1568 / 1461) and zero decode/send errors; reverse BDS 1.20.62 (`649`,
+  `-host-legacy-auth` mandatory) through the relay into a `2225` client
+  spawns with 2080 entries and 303 LevelChunks. All 8 IDs (`589`–`671`) have
+  registry roundtrip tests (`TestResolveProto120`, recovered
+  1296/1328/1392/1392/1461/1461/1531/1568). Full table in
+  [1.20.x support](#120x-support-2026-12). **Not** claimed: live
+  `ContainerOpen` on a RakNet BDS, reverse 589 smoke, or verbose
+  content-log cleanliness — see Limitations.
 - **Wire/model level:** 16 protocol pairs × 8 checks = **128 checks, all passing** after the fixes
   recorded in [`docs/xvrelay-protocol-matrix-2026-10-26.md`](docs/xvrelay-protocol-matrix-2026-10-26.md).
   The checks cover `StartGame` metadata/rules/experiments/permissions, inline `LevelChunk`,
@@ -799,8 +834,22 @@ packages (2026-11-05); race coverage is therefore not limited to the three targe
   pins the invariant. Live re-test with the fixed binary: `ItemRegistry replaced ...
   items=2076 hostItems=1933` → `client sent id=69` → `★ client has spawned into the world`,
   921 LevelChunks, `registry=true`, exit 0.
+- **1.20.x live gaps (honest, 2026-12):** live `ContainerOpen` confirmation
+  needs a RakNet-capable BDS 1.26.60 — the locally installed 1.26.60.6 build
+  is NetherNet-only (`transport=nethernet` is the only supported transport in
+  that build), and LAN discovery over UDP 7551 does not reliably find a
+  same-machine NetherNet BDS. The reverse 589 smoke (BDS 1.20.0.01 on
+  RakNet) and verbose content-log triage (texture / Molang / sound /
+  missing-icon reports) are likewise still open. The 671
+  `TriggerType`/`ClientPrediction` wire fix and the deterministic offline
+  XUID are unit-tested (`codec_test.go`, `proto120_test.go`) but not yet
+  live-confirmed end-to-end.
 - **Terrain, block updates, clicked-block IDs, the advertised item registry and item IDs inside
-  gameplay packets** are translated for all four client protocols (`1001`/`2168`/`2169`/`2193`).
+  gameplay packets** are translated for the registry-aware families
+  (`589`–`671`, `685`–`975`, `1001`/`2168`/`2169`/`2193`); the counts and
+  live-vs-offline boundaries below were measured first on
+  `1001`/`2168`/`2169`/`2193` and are **not** automatically extended to
+  1.20.x by that measurement.
   Measured by `semantic_coverage_test.go`: item IDs are remapped in **10 stack-carrying packet
   families** plus the `ItemRegistry` table; recipes are **partially** remapped — `CraftingData`
   keeps 8 of 11 slices, dropping the two Education-Edition chemistry slices and `MaterialReducers`
@@ -861,7 +910,10 @@ packages (2026-11-05); race coverage is therefore not limited to the three targe
   hashing enabled; runtime-ID ordering of a custom palette is rejected rather than guessed.
 - **Protocol IDs are not a promise.** Two builds can share `2193` and still differ in registry
   contents. Snapshots are pinned per protocol, and previews/future builds are unsupported until
-  re-pinned.
+  re-pinned. There is **no oracle/protocol ID for 1.20.100** (`686` belongs to
+  1.21.2–1.21.3; `554`/`557` are sound IDs) — never invent an ID for it.
+  `selfcheck -proto` stops at `748` (`748|766|827|844|898|924|944|975|1001|2168|2169|2193|2225`);
+  use `clientclone -proto 589..671` for 1.20.x clients.
 - **This is a LAN-world relay.** Realms, cloud sessions, NAT traversal and matchmaking are out of scope.
 - **Partially measured, still open** (2026-11-05):
   - `CONN-002` — **implemented and loopback-measured** (2026-11-05). `-listen-nethernet` accepts
