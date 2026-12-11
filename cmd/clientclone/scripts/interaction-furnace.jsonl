@@ -1,0 +1,14 @@
+// 2026-12-03 — focused LIVE furnace test with explicit coordinates.
+// The generic `click` with no coords picks the LAST announced UpdateBlock, which
+// is not necessarily the furnace. Here the furnace is placed at a fixed spot in
+// reach of the spawn position (~-27.5, 97.6, 48.5) and clicked explicitly.
+{"cmd":"wait","ms":3500}
+{"cmd":"assert","metric":"spawned","op":"==","value":true}
+{"cmd":"command","message":"/give @s oak_log 16"}
+{"cmd":"wait","ms":1500}
+{"cmd":"command","message":"/setblock -27 98 48 furnace"}
+{"cmd":"wait","ms":1500}
+{"cmd":"click","bx":-27,"by":98,"bz":48,"face":1}
+{"cmd":"wait","ms":1500}
+{"cmd":"dump"}
+{"cmd":"quit"}

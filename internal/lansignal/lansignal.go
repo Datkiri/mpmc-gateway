@@ -77,6 +77,7 @@ type World struct {
 // Signaling implements nethernet.Signaling for LAN discovery.
 type Signaling struct {
 	conn      net.PacketConn
+	sigConn   net.PacketConn // optional outbound-only socket (SplitSignalSocket)
 	networkID uint64
 	log       *slog.Logger
 
@@ -153,6 +154,13 @@ type Options struct {
 	// Windows may deliver the client's unicast CONNECTRESPONSE there to the
 	// relay's shared socket instead of the client's Minecraft socket.
 	DisableSharedPort bool
+	// SplitSignalSocket opens a second, ephemeral UDP socket used ONLY for
+	// outbound signals to worlds we dial (OFFER/candidates). The primary socket
+	// still receives LAN discovery on 7551. Needed when the host itself binds
+	// 7551 (BDS transport=nethernet): on Windows two SO_REUSEADDR sockets do
+	// not share unicast datagrams, so an OFFER sent from the primary socket to
+	// the host's 7551 can be delivered back to this process instead of to BDS.
+	SplitSignalSocket bool
 }
 
 // networkIDSeed guarantees unique network IDs for Signaling instances created
@@ -210,6 +218,14 @@ func Listen(opts Options) (*Signaling, error) {
 		notifiers:   make(map[uint32]nethernet.Notifier),
 		closed:      make(chan struct{}),
 	}
+	if opts.SplitSignalSocket {
+		sc, err := net.ListenPacket("udp4", "0.0.0.0:0")
+		if err != nil {
+			_ = conn.Close()
+			return nil, fmt.Errorf("bind split signal socket: %w", err)
+		}
+		s.sigConn = sc
+	}
 
 	if !opts.NoBroadcast || opts.Announce {
 		if len(opts.Broadcasts) > 0 {
@@ -241,7 +257,10 @@ func Listen(opts Options) (*Signaling, error) {
 		}
 	}
 
-	go s.readLoop()
+	go s.readLoop(s.conn)
+	if s.sigConn != nil {
+		go s.readLoop(s.sigConn)
+	}
 	go s.broadcastLoop()
 	if opts.Announce {
 		go s.announceLoop()
@@ -561,7 +580,14 @@ func (s *Signaling) Signal(ctx context.Context, signal *nethernet.Signal) error 
 		Data:        signal.String(),
 	}, s.networkID)
 
-	if _, err := s.conn.WriteTo(pk, addr); err != nil {
+	pc := s.conn
+	if s.sigConn != nil {
+		_, isTarget := s.dialTargets.Load(id)
+		if isTarget || signal.Type == nethernet.SignalTypeOffer {
+			pc = s.sigConn
+		}
+	}
+	if _, err := pc.WriteTo(pk, addr); err != nil {
 		return fmt.Errorf("send signal to %v: %w", addr, err)
 	}
 	s.log.Debug("lansignal: sent signal",
@@ -603,9 +629,12 @@ func (s *Signaling) LocalAddr() net.Addr { return s.conn.LocalAddr() }
 // Close stops the loops and releases the socket.
 func (s *Signaling) Close() error {
 	var err error
-	s.closeOnce.Do(func() {
+	s.	closeOnce.Do(func() {
 		close(s.closed)
 		err = s.conn.Close()
+		if s.sigConn != nil {
+			_ = s.sigConn.Close()
+		}
 		s.notifiersMu.Lock()
 		clear(s.notifiers)
 		s.notifiersMu.Unlock()
@@ -614,15 +643,18 @@ func (s *Signaling) Close() error {
 }
 
 // readLoop consumes every discovery packet and dispatches it by type.
-func (s *Signaling) readLoop() {
+func (s *Signaling) readLoop(conn net.PacketConn) {
 	buf := make([]byte, 65535)
 	for {
-		n, addr, err := s.conn.ReadFrom(buf)
+		n, addr, err := conn.ReadFrom(buf)
 		if err != nil {
 			select {
 			case <-s.closed:
 				return
 			default:
+			}
+			if conn != s.conn {
+				return
 			}
 			s.log.Error("lansignal: read", "error", err)
 			_ = s.Close()

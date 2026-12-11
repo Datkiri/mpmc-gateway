@@ -1,0 +1,25 @@
+// 2026-12-02: end-to-end Shift+Click test through the relay, with a real crafting screen.
+//
+// 1. `openworkbench` places a crafting table and clicks it with the block's real runtime
+//    ID, so the host opens a screen (window 2, type 1). Without a screen every
+//    crafting-grid stack request answers 50 FailedToValidateDstSlot.
+// 2. Put 32 oak logs into the 3x3 grid at ctr=13 slot=32.
+// 3. Craft ONCE from grid slot 32 — the shape the host is measured to accept.
+// 4. Craft 16 times — the Shift+Click shape. Before craft_split.go the host answered
+//    21 ConsumedTooMuchFromSlot; the relay now expands it into 16 single-craft requests
+//    and folds the answers back into one response under the client's own request ID.
+{"cmd":"wait","ms":12000}
+{"cmd":"assert","metric":"spawned","op":"==","value":true}
+{"cmd":"openworkbench"}
+{"cmd":"wait","ms":1200}
+{"cmd":"command","message":"/give @s oak_log 64"}
+{"cmd":"wait","ms":1500}
+{"cmd":"recipes","item":"oak_planks"}
+{"cmd":"gridput","slot":0,"count":32,"dst":32,"out":"take"}
+{"cmd":"wait","ms":1500}
+{"cmd":"craft","item":"oak_planks","mode":"craft","count":1,"consume":1,"total":4,"out":"take","grid":32}
+{"cmd":"wait","ms":2500}
+{"cmd":"craft","item":"oak_planks","mode":"craft","count":16,"consume":16,"total":64,"out":"take","grid":32}
+{"cmd":"wait","ms":4000}
+{"cmd":"dump"}
+{"cmd":"quit"}

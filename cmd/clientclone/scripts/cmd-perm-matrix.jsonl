@@ -1,0 +1,31 @@
+// 2026-12-04 — empirical BDS 1.26.60 permission matrix, DIRECT proto 2225.
+// Purpose: separate "relay codec bug" from "BDS refuses the command" by asking
+// the host directly with Version="latest" (no relay in the path).
+{"cmd":"wait","ms":3000}
+{"cmd":"assert","metric":"spawned","op":"==","value":true}
+{"cmd":"command","message":"/list"}
+{"cmd":"wait","ms":700}
+{"cmd":"command","message":"help"}
+{"cmd":"wait","ms":700}
+{"cmd":"command","message":"time query daytime"}
+{"cmd":"wait","ms":700}
+{"cmd":"command","message":"seed"}
+{"cmd":"wait","ms":700}
+{"cmd":"command","message":"setblock 24 70 24 stone"}
+{"cmd":"wait","ms":900}
+{"cmd":"command","message":"say hello-from-permprobe"}
+{"cmd":"wait","ms":700}
+{"cmd":"command","message":"give @s oak_log 8"}
+{"cmd":"wait","ms":900}
+{"cmd":"command","message":"give PermProbe oak_log 8"}
+{"cmd":"wait","ms":900}
+{"cmd":"command","message":"tp @s ~ ~1 ~"}
+{"cmd":"wait","ms":700}
+{"cmd":"command","message":"gamemode creative"}
+{"cmd":"wait","ms":700}
+{"cmd":"command","message":"difficulty"}
+{"cmd":"wait","ms":700}
+{"cmd":"command","message":"summon villager 24 71 24"}
+{"cmd":"wait","ms":900}
+{"cmd":"dump"}
+{"cmd":"quit"}

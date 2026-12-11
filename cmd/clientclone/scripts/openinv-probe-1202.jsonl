@@ -1,0 +1,18 @@
+// 2026-12-02: does Interact(OpenInventory) make a 1.21.0 host open the player's own
+// container screen?
+//
+// The live client could address the cursor (Take ctr=29 -> ctr=59 answered 0) and its
+// session tallied ContainerOpen=12 / ContainerClose=11 / ServerboundCursorItemDrag=10.
+// The harness sends the same Take and gets status=50 FailedToValidateDstSlot, and its
+// session tallies ContainerOpen=0. So the cursor is only a valid destination while a
+// container screen is open on the host, and the harness has to open one first.
+{"cmd":"wait","ms":12000}
+{"cmd":"assert","metric":"spawned","op":"==","value":true}
+{"cmd":"command","message":"/give @s oak_log 64"}
+{"cmd":"wait","ms":1500}
+{"cmd":"openinv"}
+{"cmd":"wait","ms":2500}
+{"cmd":"gridlift","slot":0,"count":64}
+{"cmd":"wait","ms":2000}
+{"cmd":"dump"}
+{"cmd":"quit"}

@@ -1,0 +1,12 @@
+// 2026-12-02: what does the 685 host ACTUALLY receive for a 16-craft request?
+//
+// The relay rewrites CraftRecipe.NumberOfCrafts into CraftResults.TimesCrafted before
+// writing, and its own audit (which runs AFTER the rewrite) prints times=16. But the
+// host still answers status=21 ConsumedTooMuchFromSlot. Either the byte reaches the host
+// and it ignores it, or the rewrite never makes it onto the wire. -dumpc2h 147 prints
+// the exact host-bound payload, which settles it without needing a filled grid.
+{"cmd":"wait","ms":12000}
+{"cmd":"assert","metric":"spawned","op":"==","value":true}
+{"cmd":"craft","item":"oak_planks","mode":"craft","count":16,"consume":16,"total":64,"out":"place"}
+{"cmd":"wait","ms":2500}
+{"cmd":"quit"}

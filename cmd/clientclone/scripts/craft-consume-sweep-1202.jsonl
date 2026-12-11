@@ -1,0 +1,44 @@
+// 2026-12-02: isolate WHY a 16-craft Shift+Click is answered status=21
+// ConsumedTooMuchFromSlot by a Bedrock 1.21.0.03 host (protocol 685).
+//
+// Ground truth from the live session (relay log 20:36:09):
+//
+//	req=-361 CraftRecipe(id=745 n=1) CraftResults(times=1,[planks x4])
+//	         Consume(n=1 ctr=13 slot=31 net=445)
+//	         Take(n=4 ctr=60 slot=50 net=-361 -> ctr=59 slot=0)      -> status=0
+//
+//	req=-323 CraftRecipe(id=745 n=16) CraftResults(times=16,[planks x4])
+//	         Consume(n=16 ctr=13 slot=31 net=445)
+//	         Place(n=62 ctr=60 slot=50 -> ctr=12 slot=14) ...        -> status=21
+//
+// Two candidate rules survive, and they differ only in `consume`:
+//
+//	H1a  the host consumes ONE ITEM PER GRID CELL it uses, so Consume must be 1 no
+//	     matter how many times the recipe is crafted -> times=16,consume=1 is OK, and
+//	     the relay fix is a single field.
+//	H1b  the host performs ONE CRAFT PER REQUEST, so a 16-craft request is simply
+//	     inexpressible at 685 -> times=16,consume=1 also fails, and the fix has to
+//	     split one client request into 16 single-craft requests.
+//
+// Step 1 is a baseline that must answer 0 (it is the live shape). Step 2 is the
+// discriminator. Step 3 re-sends the failing shape to prove the harness reproduces the
+// bug at all — without that, a 0 in step 2 would prove nothing.
+{"cmd":"wait","ms":12000}
+{"cmd":"assert","metric":"spawned","op":"==","value":true}
+{"cmd":"command","message":"/gamemode creative @s"}
+{"cmd":"wait","ms":800}
+{"cmd":"command","message":"/give @s oak_log 64"}
+{"cmd":"wait","ms":1500}
+{"cmd":"recipes","item":"oak_planks"}
+{"cmd":"gridput","slot":0,"count":64,"dst":31}
+{"cmd":"wait","ms":1500}
+{"cmd":"dump"}
+{"cmd":"craft","item":"oak_planks","mode":"craft","count":1,"consume":1,"total":4,"out":"take"}
+{"cmd":"wait","ms":2000}
+{"cmd":"craft","item":"oak_planks","mode":"craft","count":16,"consume":1,"total":64,"out":"take"}
+{"cmd":"wait","ms":2500}
+{"cmd":"dump"}
+{"cmd":"craft","item":"oak_planks","mode":"craft","count":16,"consume":16,"total":64,"out":"place"}
+{"cmd":"wait","ms":2500}
+{"cmd":"dump"}
+{"cmd":"quit"}

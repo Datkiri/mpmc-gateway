@@ -1,0 +1,19 @@
+// 2026-12-02: isolate WHY every harness stack request answers 49.
+//
+// status=49 is FailedToValidateSrcSlot, i.e. the host did not accept the
+// (container, slot, stackNetworkID) triple. Three candidates, one probe each:
+//   net=<real>   the id the harness read from InventoryContent
+//   net=0        "whatever is in that slot" — isolates the id from the slot pair
+//   dst variants the destination is a free slot either way
+{"cmd":"wait","ms":3500}
+{"cmd":"assert","metric":"spawned","op":"==","value":true}
+{"cmd":"command","message":"/give @s oak_log 4"}
+{"cmd":"wait","ms":2000}
+{"cmd":"invmove","slot":0,"dst":3,"count":1}
+{"cmd":"wait","ms":1200}
+{"cmd":"invmove","slot":0,"dst":3,"count":1,"net":0}
+{"cmd":"wait","ms":1200}
+{"cmd":"invmove","slot":1,"dst":4,"count":1,"net":0}
+{"cmd":"wait","ms":1200}
+{"cmd":"dump"}
+{"cmd":"quit"}

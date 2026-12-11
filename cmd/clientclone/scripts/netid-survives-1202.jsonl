@@ -1,0 +1,26 @@
+// 2026-12-02: does a stack's StackNetworkID survive a partial move?
+//
+// This decides whether the Shift+Click split can send its N single-craft members in ONE
+// batch. Every member carries `Consume(1, ctr=13 slot=31 net=<id observed before the
+// batch>)`. If BDS re-stamps the source stack with a NEW net id after the first
+// decrement, members 2..N would name a stack that no longer exists and would answer 49
+// FailedToValidateSrcSlot — the split would have to become a state machine.
+//
+// The probe uses only inventory->inventory moves (the one destination the harness is
+// known to get 0 for) and deliberately reuses the SAME net id twice: moveRequest reads
+// s.craft.slots, which is only updated by InventoryContent/InventorySlot, not by the
+// response — so both requests name net=47 for a slot that holds 32 and then 31 items.
+{"cmd":"wait","ms":12000}
+{"cmd":"assert","metric":"spawned","op":"==","value":true}
+{"cmd":"command","message":"/gamemode creative @s"}
+{"cmd":"wait","ms":600}
+{"cmd":"command","message":"/give @s oak_log 32"}
+{"cmd":"wait","ms":1500}
+{"cmd":"invmove","slot":0,"dst":10,"count":1}
+{"cmd":"wait","ms":1500}
+{"cmd":"invmove","slot":0,"dst":11,"count":1}
+{"cmd":"wait","ms":1500}
+{"cmd":"invmove","slot":0,"dst":12,"count":1}
+{"cmd":"wait","ms":1500}
+{"cmd":"dump"}
+{"cmd":"quit"}

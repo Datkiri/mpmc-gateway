@@ -1,0 +1,17 @@
+// 2026-12-04 — isolate the packet-144 "expected a valid ItemStackRequestId"
+// violation. Step 1 puts a REAL stack into the inventory via CraftCreative
+// (no permission needed), step 2 collects it, step 3 moves it between slots.
+// If step 3 violates but step 1/2 do not, the trigger is StackNetworkID=0
+// (a request naming an empty slot), not the RequestID sign.
+{"cmd":"wait","ms":3500}
+{"cmd":"assert","metric":"spawned","op":"==","value":true}
+{"cmd":"creative","item":"minecraft:oak_log","count":64}
+{"cmd":"wait","ms":2500}
+{"cmd":"dump"}
+{"cmd":"collect","count":64}
+{"cmd":"wait","ms":2500}
+{"cmd":"dump"}
+{"cmd":"slot","src":29,"srcslot":0,"dst":29,"dstslot":5,"count":1,"op":"take"}
+{"cmd":"wait","ms":2000}
+{"cmd":"dump"}
+{"cmd":"quit"}

@@ -1,0 +1,10 @@
+// live craft probe with console-side give by player name
+{"cmd":"wait","ms":4000}
+{"cmd":"assert","metric":"spawned","op":"==","value":true}
+{"cmd":"recipes","item":"oak_planks"}
+{"cmd":"wait","ms":10000}
+{"cmd":"dump"}
+{"cmd":"craft","item":"oak_planks","mode":"auto"}
+{"cmd":"wait","ms":3000}
+{"cmd":"dump"}
+{"cmd":"quit"}

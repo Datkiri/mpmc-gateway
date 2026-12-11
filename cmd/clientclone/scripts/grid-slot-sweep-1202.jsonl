@@ -1,0 +1,37 @@
+// 2026-12-02: which slot index does a 1.21.0 host accept as a DESTINATION in
+// ContainerCraftingInput when no table is open?
+//
+// Every harness request naming ctr=13 slot=31 has answered status=50
+// FailedToValidateDstSlot, while the live client's identical request answered 0 — the
+// difference being that the live session had a container screen open (ContainerOpen=12).
+// Before concluding the screen is required, sweep the slot index: if 0..8 answer 0 and
+// 28..36 answer 50, the grid is addressed as a 3x3 table grid and the harness was simply
+// naming a table slot on a 2x2 player grid. If ALL of them answer 50, the screen really
+// is the precondition.
+//
+// status=50 is harmless (the host rejects one request, the session survives), so the
+// whole sweep fits in one session.
+{"cmd":"wait","ms":12000}
+{"cmd":"assert","metric":"spawned","op":"==","value":true}
+{"cmd":"command","message":"/give @s oak_log 64"}
+{"cmd":"wait","ms":1500}
+{"cmd":"gridput","slot":0,"count":16,"dst":0}
+{"cmd":"wait","ms":900}
+{"cmd":"gridput","slot":0,"count":16,"dst":1}
+{"cmd":"wait","ms":900}
+{"cmd":"gridput","slot":0,"count":16,"dst":2}
+{"cmd":"wait","ms":900}
+{"cmd":"gridput","slot":0,"count":16,"dst":3}
+{"cmd":"wait","ms":900}
+{"cmd":"gridput","slot":0,"count":16,"dst":28}
+{"cmd":"wait","ms":900}
+{"cmd":"gridput","slot":0,"count":16,"dst":29}
+{"cmd":"wait","ms":900}
+{"cmd":"gridput","slot":0,"count":16,"dst":30}
+{"cmd":"wait","ms":900}
+{"cmd":"gridput","slot":0,"count":16,"dst":31}
+{"cmd":"wait","ms":900}
+{"cmd":"gridput","slot":0,"count":16,"dst":32}
+{"cmd":"wait","ms":900}
+{"cmd":"dump"}
+{"cmd":"quit"}

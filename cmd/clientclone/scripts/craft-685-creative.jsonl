@@ -1,0 +1,107 @@
+// Craft test at 685, direct to BDS, creative mode.
+//
+// The 3000 ms settle just lets the spawn-time chunk burst finish; it is NOT a
+// workaround. An earlier version of this file claimed an 8000 ms settle avoided
+// a PacketViolationWarning(147). That was wrong: with the PlayerAuthInput loop
+// disabled the host drops the connection after a few seconds, so the request was
+// never sent and "no warning" only meant "nothing happened".
+//
+// The RequestID is a VARINT, and that part is now settled by measurement, not by
+// inference: sending a request whose ID is written as a fixed Int32 makes the host
+// answer req=-1, and zigzag(0x01) == -1 is exactly the low byte of Int32 1 read as a
+// varint. Writing it as a varint makes the same request parse. See the long note on
+// marshalItemStackRequest in protocols/v1_21_0/stack_requests.go.
+//
+// STILL OPEN: even with the ID correct, the host does not accept a craft. It answers a
+// request carrying an INVALID id (status 3) but stays silent for a well-formed one, and
+// sometimes drops the session. Do not read "no violation" as success here.
+//
+// ★ AND IT IS NOT THE RELAY'S TRANSLATION. Measured 2026-11-26 with a reference client
+// built on gophertunnel v1.38.0 — the release whose CurrentProtocol IS 685 — talking
+// straight to the host with no relay in the path:
+//
+//   - Its PlayerAuthInput is 73 bytes and byte-identical to the relay's apart from the
+//     tick and InputMode. The request body `02 01 0c e9 05 00 00000000` matches exactly.
+//   - The host drops it 13-32 ms later, every time, for CraftRecipe(745), for
+//     CraftCreative, and for a request with ZERO actions. With the ingredient actually
+//     in the inventory (`Gave Oak Log * 8` in the host console). No ItemStackResponse.
+//   - Same run with no request at all: survives 25 s. So the request is what kills it.
+//
+// So a native 1.21.0 client cannot craft against this host either. Before blaming the
+// adapter again, note that every earlier reference-client result was worthless because
+// that client never answered the Respawn handshake: it sat at y=32769, never spawned,
+// and the host rejects inventory traffic from a player who is not in the world. Check
+// the `SPAWNED pos=` line before believing any negative result from it.
+//
+// The one useful oracle the host gives: a deliberately malformed body makes it report
+// sizes. `02 01 0e 01 00000000` (a bare request where the host expects a count) produced
+// "Vector size value <14> is larger than available data bytes <5>", which pins the
+// layout exactly — the host reads the request count (varuint32), then RequestID
+// (varint32/zigzag), then the action count (varuint32). That matches gophertunnel byte
+// for byte, which is why this is filed as host behaviour, not an encoding bug.
+//
+// ★ But "BinaryStream read() incomplete" is NOT a length signal. Measured: the SAME
+// payload gives "incomplete" on some runs and a silent RakNet close on others, and it
+// appears for payloads that are demonstrably long enough. It is noise from the teardown
+// — often reported against the NEXT packet (144) rather than the request (147). Do not
+// sweep payload lengths against it; that path has already cost one wrong conclusion.
+//
+// Also ruled out: a synthetic XUID on the login chain (GTREF_XUID), on the theory that
+// an offline BDS refuses inventory mutations from an unattributable player. Same kill.
+//
+// 1) creative: CraftCreative conjures an oak_log (no operator available offline;
+//    /give needs an XUID, which offline mode cannot have — give from the SERVER
+//    CONSOLE instead, which has no such restriction)
+// 2) collect:  move it from ContainerCreatedOutput into the inventory
+// 3) craft:    AutoCraftRecipe for oak_planks, which needs the log in inventory
+//
+// NOTE: steps 1-2 are still blocked — the CraftCreative body is not yet accepted at
+// 685. Step 3 is the one that matters and only needs an item in the inventory.
+{"cmd":"wait","ms":3000}
+{"cmd":"creative","item":"oak_log"}
+{"cmd":"wait","ms":1500}
+{"cmd":"collect"}
+{"cmd":"wait","ms":1500}
+{"cmd":"dump"}
+{"cmd":"recipes","item":"oak_planks"}
+{"cmd":"craft","item":"oak_planks","mode":"auto"}
+{"cmd":"wait","ms":2000}
+{"cmd":"dump"}
+{"cmd":"quit"}
+//
+// ★ MEASURED 2026-11-26. This supersedes the earlier "the host rejects the relay's
+// encoding" story. A native 685 client (gophertunnel v1.38.0 — whose CurrentProtocol IS
+// 685, verified in minecraft/protocol/info.go) sent bare packet 147 straight at the host,
+// no relay in the path:
+//
+//   payload `00`                             -> ACCEPTED, session alive past 45s
+//   payload `01 02 00 00 00000000`           -> dropped in ~16ms (1 request, ZERO actions)
+//   payload `01 02 01 0c e9 05 00 00000000`  -> dropped in ~20ms (CraftRecipe 745)
+//
+// Same outcome for every payload length 4..22, every RequestID 0..3, standalone AND nested
+// behind InputFlagPerformItemStackRequest, with InputFlagClientAckServerData set, as Member
+// (perms=1) and as Operator (perms=2), on the old world and on a freshly generated one. The
+// ingredient was really in the inventory: console printed "Gave Oak Log * 8 to CraftReal"
+// and the client saw INV_CONTENT window=0 nonEmpty=1.
+//
+// So the 147 ENVELOPE is accepted and the request count is parsed correctly. What kills the
+// session is having to PROCESS one request, and it does not depend on that request's
+// contents at all. That rules out framing, field widths, FilterCause encoding, padding,
+// action encoding and request-id sequencing. Do not re-run those sweeps; they are settled.
+//
+// ★ The `GTREF_XUID` result recorded earlier was INVALID. gophertunnel's Dialer calls
+// clearXBLIdentityData() unless KeepXBLIdentityData is set, and that function sets
+// XUID = "". The host console said "Player connected: RefXuid, xuid: " — empty. With
+// KeepXBLIdentityData now set the host STILL reports an empty xuid, because
+// login.EncodeOffline() builds an offline chain with no XBL claims at all. An XUID cannot
+// be injected without a real login chain, so identity is UNTESTED rather than "ruled out".
+// It also cannot be the cause: offline BDS servers craft normally.
+//
+// ★ A freshly generated world behaves identically, so level.dat /
+// enableItemStackNetManager corruption is not it. StartGame reports
+// ServerAuthoritativeInventory=true in both worlds.
+//
+// STILL OPEN: why the host drops the session once it must process any request.
+// Next things worth trying, in order: (a) point the same harness at a host of a different
+// protocol, to see whether crafting is accepted where it is known good; (b) get a real
+// capture of packet 147 from a genuine 1.21.0 client.

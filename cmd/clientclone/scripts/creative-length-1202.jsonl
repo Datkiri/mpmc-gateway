@@ -1,0 +1,25 @@
+// 2026-12-02 (run D): is a craft action's failure a LENGTH problem or a SEMANTIC one?
+//
+// A Take request is 16 bytes and the host parses it (status 50, session alive). A
+// CraftRecipe request is 10 bytes and the host answers "BinaryStream read() incomplete"
+// on packet 144 and drops the player. Both use the same envelope, so the difference is
+// inside the action body.
+//
+// CraftCreative is the clean discriminator: its body is a single Varuint32 and it has NO
+// container semantics at all — it cannot be rejected for an empty grid or a closed screen.
+// If it also kills the session, the body is too short and the host reads past the packet.
+// If it is answered, the craft failure is semantic and the wire is fine.
+//
+// `pad` appends empty filter strings, each exactly one byte, so a length sensitivity
+// shows up as "pad=0 dies, pad=N survives" or vice versa.
+{"cmd":"wait","ms":12000}
+{"cmd":"assert","metric":"spawned","op":"==","value":true}
+{"cmd":"command","message":"/gamemode creative @s"}
+{"cmd":"wait","ms":1200}
+{"cmd":"creative","item":"oak_log"}
+{"cmd":"wait","ms":2000}
+{"cmd":"dump"}
+{"cmd":"creative","item":"stone","pad":4}
+{"cmd":"wait","ms":2000}
+{"cmd":"dump"}
+{"cmd":"quit"}

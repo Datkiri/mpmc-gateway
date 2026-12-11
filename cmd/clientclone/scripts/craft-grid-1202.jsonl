@@ -1,0 +1,25 @@
+// 2026-12-02: the decisive multi-craft test, with the grid actually filled.
+//
+// Every earlier craft probe sent craft actions against an EMPTY crafting grid, so
+// status=7 InvalidCraftRequest was the expected answer no matter how correct the
+// action body was. This script builds the state a player has when they shift-click
+// the crafting output:
+//   1. `control` — a plain Take inside container 12, to prove the request envelope
+//      is accepted at all (the 2026-11-27 control used container 29, which the host
+//      answers with status=49 FailedToValidateSrcSlot).
+//   2. `gridfill` — move 16 oak_log from the inventory into crafting-grid slot 28.
+//   3. `craft` count=16 — CraftRecipe(n=16) + Consume + Create, which the relay must
+//      re-express as AutoCraftRecipe(n=16) because 685 cannot carry the count.
+{"cmd":"wait","ms":3500}
+{"cmd":"assert","metric":"spawned","op":"==","value":true}
+{"cmd":"recipes","item":"oak_planks"}
+{"cmd":"command","message":"/give @s oak_log 16"}
+{"cmd":"wait","ms":2000}
+{"cmd":"craft","item":"oak_planks","mode":"control"}
+{"cmd":"wait","ms":1500}
+{"cmd":"gridfill","count":16}
+{"cmd":"wait","ms":2000}
+{"cmd":"craft","item":"oak_planks","mode":"craft","count":16}
+{"cmd":"wait","ms":2500}
+{"cmd":"dump"}
+{"cmd":"quit"}

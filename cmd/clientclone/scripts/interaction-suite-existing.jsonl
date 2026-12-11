@@ -1,0 +1,50 @@
+// 2026-12-03 — LIVE interaction suite, existing harness surface only.
+// 2225 client -> relay -> 685 BDS 1.21.0.03. Based on the proven shiftclick-e2e
+// sequence: openinv() does NOT open a screen on this host (measured window_id=0),
+// so every slot operation must go through openworkbench() first.
+{"cmd":"wait","ms":3500}
+{"cmd":"assert","metric":"spawned","op":"==","value":true}
+
+// --- chat round trip ---
+{"cmd":"chat","message":"interaction suite: chat"}
+{"cmd":"wait","ms":800}
+{"cmd":"assert","metric":"packet_Text","op":">","value":0}
+
+// --- slash command (server-side item grant) ---
+{"cmd":"command","message":"/give @s oak_log 64"}
+{"cmd":"wait","ms":1800}
+{"cmd":"assert","metric":"give_seen","op":">","value":0}
+
+// --- real 3x3 crafting table screen (proven path) ---
+{"cmd":"openworkbench"}
+{"cmd":"wait","ms":1500}
+{"cmd":"assert","metric":"window_id","op":">","value":0}
+{"cmd":"recipes","item":"oak_planks"}
+{"cmd":"gridput","slot":0,"count":32,"dst":32,"out":"take"}
+{"cmd":"wait","ms":1500}
+{"cmd":"craft","item":"oak_planks","mode":"craft","count":1,"consume":1,"total":4,"out":"take","grid":32}
+{"cmd":"wait","ms":2500}
+{"cmd":"assert","metric":"craft_responses","op":">","value":0}
+
+// --- Shift+Click bulk craft (relay split path), known-good shape ---
+{"cmd":"craft","item":"oak_planks","mode":"craft","count":16,"consume":16,"total":64,"out":"take","grid":32}
+{"cmd":"wait","ms":4000}
+
+// --- collect created output + inventory move + hotbar swap ---
+{"cmd":"collect","count":1}
+{"cmd":"wait","ms":1200}
+{"cmd":"invmove","src":29,"dst":29,"srcslot":0,"dstslot":5,"count":1}
+{"cmd":"wait","ms":1200}
+{"cmd":"hotbar","slot":1}
+{"cmd":"wait","ms":800}
+{"cmd":"assert","metric":"sent_MobEquipment","op":">","value":0}
+
+// --- generic block right-click on the last announced block ---
+{"cmd":"click","face":1}
+{"cmd":"wait","ms":1500}
+
+{"cmd":"assert","metric":"decode_errors","op":"==","value":0}
+{"cmd":"assert","metric":"send_errors","op":"==","value":0}
+{"cmd":"assert","metric":"violations","op":"==","value":0}
+{"cmd":"dump"}
+{"cmd":"quit"}

@@ -509,6 +509,81 @@ func auditRespawn(pk *packet.Respawn) {
 		"runtimeID", pk.EntityRuntimeID)
 }
 
+// ── Combat audit ────────────────────────────────────────────────────────────────
+//
+// Reported symptom, 2026-12-02: "nhảy lên đánh không thấy crit dame". A critical hit
+// in Bedrock is decided SERVER-side from the player's simulated vertical velocity, and
+// the client announces it with Animate(AnimateActionCriticalHit). So there are exactly
+// two places it can break, and they are distinguishable:
+//
+//   - the host never sees the player airborne  ⇒ the jump flag / Delta.Y did not survive
+//     the 2225→685 PlayerAuthInput rewrite, and no crit can ever be computed;
+//   - the host sees the jump but the crit animation never arrives ⇒ the Animate action
+//     type was renumbered between the two versions.
+//
+// Logging the jump ticks (flag + Delta.Y) and the Animate action types separates those
+// two without guessing. Both are capped, so a long session does not flood the log.
+var (
+	jumpTicksLogged  atomic.Int64
+	animateLogged    atomic.Int64
+	animateH2CLogged atomic.Int64
+)
+
+func auditJumpTick(pk *packet.PlayerAuthInput) {
+	if !pk.InputData.Load(packet.InputFlagJumping) {
+		return
+	}
+	n := jumpTicksLogged.Add(1)
+	if n > 24 {
+		return
+	}
+	slog.Info("xvrelay: AUDIT jump tick (C->H)",
+		"n", n, "tick", pk.Tick,
+		"pos", vec3s(pk.Position),
+		"delta", vec3s(pk.Delta),
+		"flags", authFlagList(pk.InputData))
+}
+
+func animateName(action uint8) string {
+	switch action {
+	case packet.AnimateActionSwingArm:
+		return "SwingArm"
+	case packet.AnimateActionStopSleep:
+		return "StopSleep"
+	case packet.AnimateActionCriticalHit:
+		return "CriticalHit"
+	case packet.AnimateActionMagicCriticalHit:
+		return "MagicCriticalHit"
+	}
+	return fmt.Sprintf("action_%d", action)
+}
+
+func auditAnimate(pk *packet.Animate) {
+	n := animateLogged.Add(1)
+	if n > 24 {
+		return
+	}
+	slog.Info("xvrelay: AUDIT animate (C->H)",
+		"n", n, "action", pk.ActionType, "name", animateName(pk.ActionType),
+		"runtimeID", pk.EntityRuntimeID)
+}
+
+// auditAnimateH2C logs the host's Animate packets, i.e. the CriticalHit feedback the
+// client needs to SHOW a critical hit. C->H only ever carries SwingArm (measured
+// 2026-12-02, 73 swings / 0 CriticalHit), so a missing crit can still be a server-side
+// damage decision OR a host->client animation that the 1.26.60 client discards. Logging
+// both directions separates those two without guessing. Capped like the C->H side.
+func auditAnimateH2C(pk *packet.Animate) {
+	n := animateH2CLogged.Add(1)
+	if n > 24 {
+		return
+	}
+	slog.Info("xvrelay: AUDIT animate (H->C)",
+		"n", n, "action", pk.ActionType, "name", animateName(pk.ActionType),
+		"runtimeID", pk.EntityRuntimeID)
+}
+
+
 // auditAbilities logs the player's ability layers once. A zero WalkSpeed in the base layer
 // makes the client refuse to walk while leaving the jump impulse intact — the exact shape of
 // "walking does not move me, walking + jumping does".
@@ -696,17 +771,54 @@ func stackRequestActions(req protocol.ItemStackRequest) string {
 		case *protocol.CraftRecipeStackRequestAction:
 			fmt.Fprintf(&b, " CraftRecipe(id=%d n=%d)", v.RecipeNetworkID, v.NumberOfCrafts)
 		case *protocol.AutoCraftRecipeStackRequestAction:
-			fmt.Fprintf(&b, " AutoCraft(id=%d n=%d)", v.RecipeNetworkID, v.NumberOfCrafts)
+			// The ingredient descriptors matter: AutoCraftRecipe is the only 685
+			// craft action that carries a count, so it is the target of the
+			// multi-craft rewrite, and the host validates these descriptors
+			// against the recipe. Printing only the count hid that the rewritten
+			// request went out with an empty list.
+			ings := make([]string, 0, len(v.Ingredients))
+			for _, ing := range v.Ingredients {
+				name := "?"
+				if d, ok := ing.Descriptor.(*protocol.DefaultItemDescriptor); ok {
+					name = fmt.Sprintf("%s/%d", d.Name, d.MetadataValue)
+				}
+				ings = append(ings, fmt.Sprintf("%s x%d", name, ing.Count))
+			}
+			fmt.Fprintf(&b, " AutoCraft(id=%d n=%d ings=%d[%s])",
+				v.RecipeNetworkID, v.NumberOfCrafts, len(v.Ingredients), strings.Join(ings, ","))
 		case *protocol.CraftCreativeStackRequestAction:
 			fmt.Fprintf(&b, " CraftCreative(id=%d n=%d)", v.CreativeItemNetworkID, v.NumberOfCrafts)
 		case *protocol.CraftRecipeOptionalStackRequestAction:
 			fmt.Fprintf(&b, " CraftOptional(id=%d filter=%d)", v.RecipeNetworkID, v.FilterStringIndex)
 		case *protocol.CraftGrindstoneRecipeStackRequestAction:
 			fmt.Fprintf(&b, " CraftGrindstone(id=%d n=%d)", v.RecipeNetworkID, v.NumberOfCrafts)
+		case *protocol.CraftResultsDeprecatedStackRequestAction:
+			// ★ Printed in full because this action is where a multi-craft hides its
+			// result count. 685 carries []ItemStack (network IDs), 2225 carries
+			// []StackRequestItem (names), and TimesCrafted is a separate byte that
+			// has to stay consistent with CraftRecipe.NumberOfCrafts or the host
+			// answers ConsumedTooMuchFromSlot (status 21).
+			counts := make([]string, 0, len(v.ResultItems))
+			for _, it := range v.ResultItems {
+				counts = append(counts, fmt.Sprintf("%s x%d", it.Identifier, it.Count))
+			}
+			fmt.Fprintf(&b, " CraftResults(times=%d results=[%s])", v.TimesCrafted, strings.Join(counts, ","))
+		case *protocol.ConsumeStackRequestAction:
+			fmt.Fprintf(&b, " Consume(n=%d ctr=%d slot=%d net=%d)", v.Count,
+				v.Source.Container.ContainerID, v.Source.Slot, v.Source.StackNetworkID)
 		case *protocol.TakeStackRequestAction:
-			fmt.Fprintf(&b, " Take(n=%d)", v.Count)
+			fmt.Fprintf(&b, " Take(n=%d ctr=%d slot=%d net=%d -> ctr=%d slot=%d)", v.Count,
+				v.Source.Container.ContainerID, v.Source.Slot, v.Source.StackNetworkID,
+				v.Destination.Container.ContainerID, v.Destination.Slot)
 		case *protocol.PlaceStackRequestAction:
-			fmt.Fprintf(&b, " Place(n=%d)", v.Count)
+			fmt.Fprintf(&b, " Place(n=%d ctr=%d slot=%d -> ctr=%d slot=%d)", v.Count,
+				v.Source.Container.ContainerID, v.Source.Slot,
+				v.Destination.Container.ContainerID, v.Destination.Slot)
+		case *protocol.CreateStackRequestAction:
+			fmt.Fprintf(&b, " Create(slot=%d)", v.ResultsSlot)
+		case *protocol.DestroyStackRequestAction:
+			fmt.Fprintf(&b, " Destroy(n=%d ctr=%d slot=%d)", v.Count,
+				v.Source.Container.ContainerID, v.Source.Slot)
 		default:
 			fmt.Fprintf(&b, " %T", a)
 		}

@@ -1,0 +1,44 @@
+// TASK #23 - A/B test BDS entity-attack validation config.
+//
+// Client name MUST be CritAB. Console damage control validates the trace probe
+// before the attack stage. Cow health in `trace id=29` is the decisive signal.
+//
+// Relay: -listen 127.0.0.1:19166 -host-raknet 127.0.0.1:19172 -client-proto 671,685 -host-proto 2225 -audit -dumpc2h 30
+// Launch: clientclone.exe -addr 127.0.0.1:19166 -proto 671 -auto -name CritAB -console-bridge "/path/to/send.ps1" -json /path/to/bds-console/attack-validation-ab-671.json -script <this file>
+
+// ===== 1. SPAWN + INITIAL ENTITIES =====
+{"cmd":"wait","ms":3500}
+{"cmd":"assert","metric":"spawned","op":"==","value":true}
+{"cmd":"dump"}
+{"cmd":"entities"}
+
+// ===== 2. CONTROL: console damage must move cow health =====
+{"cmd":"console","message":"execute at \"CritAB\" run summon cow ~ ~ ~1"}
+{"cmd":"wait","ms":1500}
+{"cmd":"entities"}
+{"cmd":"dump"}
+{"cmd":"console","message":"execute at \"CritAB\" run damage @e[type=cow,r=4] 2"}
+{"cmd":"wait","ms":500}
+{"cmd":"trace","id":29,"count":8}
+{"cmd":"trace","id":27,"count":8}
+{"cmd":"dump"}
+
+// ===== 3. ATTACK STAGE: point-blank fist attack =====
+{"cmd":"console","message":"execute at \"CritAB\" run summon cow ~ ~ ~1"}
+{"cmd":"wait","ms":1500}
+{"cmd":"entities"}
+{"cmd":"dump"}
+{"cmd":"look","yaw":0,"pitch":0.1}
+{"cmd":"wait","ms":300}
+{"cmd":"attack","entity_name":"cow","hotbar":0}
+{"cmd":"wait","ms":500}
+{"cmd":"trace","id":29,"count":8}
+{"cmd":"trace","id":27,"count":8}
+{"cmd":"dump"}
+
+// ===== 4. TRANSPORT HEALTH + EXIT =====
+{"cmd":"assert","metric":"decode_errors","op":"==","value":0}
+{"cmd":"assert","metric":"send_errors","op":"==","value":0}
+{"cmd":"assert","metric":"violations","op":"==","value":0}
+{"cmd":"dump"}
+{"cmd":"quit"}

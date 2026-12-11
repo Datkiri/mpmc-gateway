@@ -1,0 +1,10 @@
+// 2026-12-02: CraftResults with an EMPTY item list. If this still kills the session the
+// action id or the TimesCrafted byte is wrong; if it survives, the item bytes are wrong.
+{"cmd":"wait","ms":12000}
+{"cmd":"assert","metric":"spawned","op":"==","value":true}
+{"cmd":"command","message":"/give @s oak_log 64"}
+{"cmd":"wait","ms":1500}
+{"cmd":"craft","item":"oak_planks","mode":"craft","count":1,"consume":1,"total":4,"results":-1,"out":"take","grid":31,"stages":2}
+{"cmd":"wait","ms":2500}
+{"cmd":"dump"}
+{"cmd":"quit"}

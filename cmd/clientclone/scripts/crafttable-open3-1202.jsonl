@@ -1,0 +1,16 @@
+// 2026-12-02: open a crafting table, placing it in guaranteed AIR so the /setblock
+// definitely changes the world and the host definitely announces the new block.
+//
+// The previous run answered commands.setblock.noChange: `~2 ~ ~` resolved to a position
+// that already held a crafting table from an earlier session, so no UpdateBlock for the
+// table ever arrived and the click had no runtime ID to echo. Two blocks UP is always
+// air, and `click` with no arguments picks the highest announced position.
+{"cmd":"wait","ms":12000}
+{"cmd":"assert","metric":"spawned","op":"==","value":true}
+{"cmd":"command","message":"/setblock ~2 ~2 ~ crafting_table"}
+{"cmd":"wait","ms":1800}
+{"cmd":"blockid"}
+{"cmd":"click"}
+{"cmd":"wait","ms":2500}
+{"cmd":"dump"}
+{"cmd":"quit"}

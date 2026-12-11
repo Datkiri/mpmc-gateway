@@ -1,0 +1,99 @@
+// TASK #25 - INPUT-MODE / ADVENTURE-SETTINGS ATTACK PROBE (671 client -> relay -> BDS 1.26.60).
+//
+// PREPARED ONLY - DO NOT RUN until team-lead sends the -input-mode binary sha256 and go-ahead.
+//
+// Two read-only diagnostics are added on top of the task #21 damage sweep:
+//   * `trace id=188 count=8` (UpdateAdventureSettings) -> raw bytes are exactly 5 bools:
+//       NoPvM, NoMvP, ImmutableWorld, ShowNameTags, AutoJump (byte 0 = NoPvM).
+//       byte0=1 => BDS told the client it may not fight mobs (leading NoPvM cause).
+//       bytes like 00 00 00 01 01 => NoPvM eliminated.
+//   * Relay `AUDIT authinput ... im=` must flip im=2 (touch) -> im=1 (mouse) between
+//     the control run and the mouse run. This is the input-mode A/B gate check.
+//
+// Run the SAME script twice in TWO SEPARATE FRESH LABS:
+//   control: -name CritInput  (no -input-mode => default touch, im=2)
+//   mouse:   -name CritInput -input-mode mouse  (im=1)
+// Cow health in `trace id=29` and ActorEventHurt in `trace id=27` remain the only
+// accepted proof of damage. Keep fist and sword stages distinct so a flip that
+// fixes fist only is still visible.
+//
+// Client name MUST be CritInput; all console staging anchors to that player.
+// server.properties MUST be byte-identical to sha256
+//   0ec7e0e6c3ec5a4cb3de394daa210920ceba00d0337950bf9aee63173b57726b
+// with transport=raknet and BOTH attack-validation values left at original `disabled`.
+// Relay: -listen 127.0.0.1:19166 -host-raknet 127.0.0.1:19172 -client-proto 671,685 -host-proto 2225 -audit -dumpc2h 30
+// Launch (touch control):
+//   clientclone.exe -addr 127.0.0.1:19166 -proto 671 -auto -name CritInput -console-bridge "/path/to/send.ps1" -json /path/to/bds-console/attack-input-adventure-touch.json -script <this file>
+// Launch (mouse):
+//   clientclone.exe -addr 127.0.0.1:19166 -proto 671 -auto -name CritInput -input-mode mouse -console-bridge "/path/to/send.ps1" -json /path/to/bds-console/attack-input-adventure-mouse.json -script <this file>
+
+// ===== 1. SPAWN + INITIAL ENTITIES + ADVENTURE SETTINGS =====
+{"cmd":"wait","ms":3500}
+{"cmd":"assert","metric":"spawned","op":"==","value":true}
+{"cmd":"dump"}
+{"cmd":"entities"}
+{"cmd":"trace","id":188,"count":8}
+
+// ===== 2. CONTROL: console damage must move cow health =====
+{"cmd":"console","message":"execute at \"CritInput\" run summon cow ~ ~ ~1"}
+{"cmd":"wait","ms":1500}
+{"cmd":"entities"}
+{"cmd":"dump"}
+{"cmd":"console","message":"execute at \"CritInput\" run damage @e[type=cow,r=4] 2"}
+{"cmd":"wait","ms":500}
+{"cmd":"trace","id":29,"count":8}
+{"cmd":"trace","id":27,"count":8}
+{"cmd":"dump"}
+
+// ===== 3. FIST ATTACK, POINT-BLANK (cow 1 block ahead) =====
+{"cmd":"console","message":"execute at \"CritInput\" run summon cow ~ ~ ~1"}
+{"cmd":"wait","ms":1500}
+{"cmd":"entities"}
+{"cmd":"dump"}
+{"cmd":"look","yaw":0,"pitch":0.1}
+{"cmd":"wait","ms":300}
+{"cmd":"attack","entity_name":"cow","hotbar":0}
+{"cmd":"wait","ms":500}
+{"cmd":"trace","id":29,"count":8}
+{"cmd":"trace","id":27,"count":8}
+{"cmd":"trace","id":188,"count":8}
+{"cmd":"dump"}
+
+// ===== 4. SWORD ATTACK (held_item resolves via StartGame item table) =====
+{"cmd":"console","message":"give \"CritInput\" diamond_sword 1"}
+{"cmd":"wait","ms":1000}
+{"cmd":"hotbar","slot":0}
+{"cmd":"wait","ms":300}
+{"cmd":"console","message":"execute at \"CritInput\" run summon cow ~ ~ ~1"}
+{"cmd":"wait","ms":1500}
+{"cmd":"entities"}
+{"cmd":"dump"}
+{"cmd":"look","yaw":0,"pitch":0.1}
+{"cmd":"attack","entity_name":"cow","hotbar":0,"held_item":"diamond_sword"}
+{"cmd":"wait","ms":500}
+{"cmd":"trace","id":29,"count":8}
+{"cmd":"trace","id":27,"count":8}
+{"cmd":"trace","id":188,"count":8}
+{"cmd":"dump"}
+
+// ===== 5. JUMP + SWORD ATTACK =====
+{"cmd":"console","message":"execute at \"CritInput\" run summon cow ~ ~ ~1"}
+{"cmd":"wait","ms":1500}
+{"cmd":"entities"}
+{"cmd":"dump"}
+{"cmd":"hotbar","slot":0}
+{"cmd":"look","yaw":0,"pitch":0.1}
+{"cmd":"jump"}
+{"cmd":"wait","ms":300}
+{"cmd":"attack","entity_name":"cow","hotbar":0,"held_item":"diamond_sword"}
+{"cmd":"wait","ms":500}
+{"cmd":"trace","id":29,"count":8}
+{"cmd":"trace","id":27,"count":8}
+{"cmd":"dump"}
+
+// ===== 6. TRANSPORT HEALTH + EXIT =====
+{"cmd":"assert","metric":"decode_errors","op":"==","value":0}
+{"cmd":"assert","metric":"send_errors","op":"==","value":0}
+{"cmd":"assert","metric":"violations","op":"==","value":0}
+{"cmd":"dump"}
+{"cmd":"quit"}

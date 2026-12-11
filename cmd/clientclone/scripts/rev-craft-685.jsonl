@@ -1,0 +1,25 @@
+// 2026-12-03 — CONTROL for the craft bug, in the reverse direction.
+//
+// Forward (the user's live setup) = 1.26.60 client -> 1.21.0 host, and the host refuses
+// every craft the bot sends. This script runs the mirror image: a 1.21.0 client -> a
+// 1.26.60 host, same relay, same bot, same action list. If THIS craft is accepted, the
+// fault is not "the bot builds a bad request" but something the 1.21.0 host alone rejects.
+//
+// The 685 codec has no CraftRecipe.NumberOfCrafts, so `count` cannot ride on the recipe
+// action here; the bot puts it in CraftResults.TimesCrafted instead. That is why this run
+// uses count=1 — the point is the envelope, not the multiplier.
+{"cmd":"wait","ms":12000}
+{"cmd":"assert","metric":"spawned","op":"==","value":true}
+{"cmd":"openworkbench"}
+{"cmd":"wait","ms":2000}
+{"cmd":"assert","metric":"window_id","op":"!=","value":0}
+{"cmd":"command","message":"/give @s oak_log 64"}
+{"cmd":"wait","ms":1500}
+{"cmd":"recipes","item":"oak_planks"}
+{"cmd":"gridput","slot":0,"count":1,"dst":32,"out":"take"}
+{"cmd":"wait","ms":1500}
+{"cmd":"dump"}
+{"cmd":"craft","item":"oak_planks","mode":"craft","count":1,"consume":1,"total":4,"out":"take","grid":32,"stages":4}
+{"cmd":"wait","ms":3000}
+{"cmd":"dump"}
+{"cmd":"quit"}

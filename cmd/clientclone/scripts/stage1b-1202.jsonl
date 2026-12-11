@@ -1,0 +1,24 @@
+// 2026-12-02 (run B): stage-1 bisect with a CONFIRMED open screen.
+//
+// The previous stage-1 run reported `openworkbench` success but the dump showed
+// "window_id":0 and the grid put answered 50, i.e. no ContainerOpen had arrived, so the
+// craft result was confounded. This script dumps BETWEEN the grid put and the craft, and
+// aborts the run if the window is still closed, so a death at the craft is attributable.
+//
+// stages=1 sends ONLY CraftRecipe(id, n=1) — the smallest craft body. If the host parses
+// it, the envelope and the CraftRecipe action are both fine and the fault is later.
+{"cmd":"wait","ms":12000}
+{"cmd":"assert","metric":"spawned","op":"==","value":true}
+{"cmd":"openworkbench"}
+{"cmd":"wait","ms":2000}
+{"cmd":"assert","metric":"window_id","op":"!=","value":0}
+{"cmd":"command","message":"/give @s oak_log 64"}
+{"cmd":"wait","ms":1500}
+{"cmd":"recipes","item":"oak_planks"}
+{"cmd":"gridput","slot":0,"count":32,"dst":32,"out":"take"}
+{"cmd":"wait","ms":1500}
+{"cmd":"dump"}
+{"cmd":"craft","item":"oak_planks","mode":"craft","count":1,"consume":1,"total":4,"out":"take","grid":32,"stages":1}
+{"cmd":"wait","ms":2500}
+{"cmd":"dump"}
+{"cmd":"quit"}

@@ -1,0 +1,14 @@
+// Direct at 685: which CommandOrigin UUID does BDS resolve?
+// Same command, same version, three origins. Whatever changes the answer is
+// what BDS uses to look the player up.
+{"cmd":"wait","ms":2500}
+{"cmd":"command","message":"time query daytime","version":"57","origin":"identity"}
+{"cmd":"wait","ms":700}
+{"cmd":"command","message":"time query daytime","version":"57","origin":"nil"}
+{"cmd":"wait","ms":700}
+{"cmd":"command","message":"time query daytime","version":"57","origin":"random"}
+{"cmd":"wait","ms":700}
+{"cmd":"command","message":"help","version":"57","origin":"identity"}
+{"cmd":"wait","ms":900}
+{"cmd":"dump"}
+{"cmd":"quit"}

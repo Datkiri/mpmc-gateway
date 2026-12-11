@@ -1,0 +1,22 @@
+// 2026-12-02 (run E): the CraftRecipe body length test.
+//
+// CraftCreative proved the envelope is fine and that the host enforces the exact
+// PlayerAuthInput length (1-byte body → status 7 and the session lives; body + 4 bytes →
+// session killed). CraftRecipe's 1-byte body kills the session, so its body is the wrong
+// length. XV685_CRAFT_PAD=1 makes the relay write the trailing count byte that 686+ use.
+//
+// This script sends the two shapes that matter:
+//   stages=1 → CraftRecipe alone. If the session survives, the body length is the bug.
+//   stages=4 → the full live-client shape. If THAT survives and is answered, the relay
+//              can carry a real craft and the Shift+Click split can be exercised.
+{"cmd":"wait","ms":12000}
+{"cmd":"assert","metric":"spawned","op":"==","value":true}
+{"cmd":"command","message":"/give @s oak_log 64"}
+{"cmd":"wait","ms":1500}
+{"cmd":"craft","item":"oak_planks","mode":"craft","count":1,"consume":1,"total":4,"out":"take","grid":31,"stages":1}
+{"cmd":"wait","ms":2500}
+{"cmd":"dump"}
+{"cmd":"craft","item":"oak_planks","mode":"craft","count":1,"consume":1,"total":4,"out":"take","grid":31}
+{"cmd":"wait","ms":2500}
+{"cmd":"dump"}
+{"cmd":"quit"}

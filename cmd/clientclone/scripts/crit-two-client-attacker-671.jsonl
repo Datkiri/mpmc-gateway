@@ -1,0 +1,62 @@
+// TASK #19 - DECISIVE CRIT EXPERIMENT: ATTACKER CLIENT.
+//
+// Protocol: 671 client -> relay -> BDS 1.26.60 (2225).
+// Start the CritObserver client FIRST, then launch this attacker.
+// The host sends Animate(CriticalHit) to VIEWERS of the animated player
+// (third_party/gophertunnel-2225/minecraft/protocol/packet/animate.go:27-28),
+// so a single client cannot observe it even on a perfect hit.
+//
+// Zero-edit wire probes from wire-analyst:
+//   {"cmd":"trace","id":29,"count":8}  UpdateAttributes -> expect minecraft:health on the cow rid
+//   {"cmd":"trace","id":27,"count":8}  ActorEvent       -> expect ActorEventHurt=2 on the cow rid
+// These are placed immediately after each attack so host damage/event traffic
+// is captured before later mob movement can fill the trace window.
+//
+// Staging anchors the cow to the ATTACKER, not @p, so the observer cannot
+// accidentally receive the mob. The optional tp puts the observer beside the
+// attacker so it is a viewer of the animated player.
+//
+// Relay: -listen 127.0.0.1:19166 -host-raknet 127.0.0.1:19172 -client-proto 671,685 -host-proto 2225 -audit -dumpc2h 30
+// Launch: clientclone.exe -addr 127.0.0.1:19166 -proto 671 -auto -name CritSmoke -console-bridge "/path/to/send.ps1" -json /path/to/bds-console/crit-671-qa19-attacker.json -script <this file>
+
+// ===== 0. SPAWN + POSITION READBACK =====
+{"cmd":"wait","ms":3500}
+{"cmd":"assert","metric":"spawned","op":"==","value":true}
+{"cmd":"dump"}
+
+// ===== 1. PROVISION THE TARGET ON THE ATTACKER =====
+{"cmd":"console","message":"tp \"CritObserver\" \"CritSmoke\""}
+{"cmd":"wait","ms":500}
+{"cmd":"console","message":"execute at \"CritSmoke\" run summon cow ~ ~1 ~2"}
+{"cmd":"wait","ms":2500}
+{"cmd":"entities"}
+{"cmd":"dump"}
+
+// ===== 2. FACE THE TARGET =====
+{"cmd":"look","yaw":0,"pitch":0.2}
+{"cmd":"wait","ms":300}
+
+// ===== 3. JUMP-ATTACK #1 (near apex, ~200 ms after the jump flag) =====
+{"cmd":"jump"}
+{"cmd":"wait","ms":200}
+{"cmd":"attack","entity_name":"cow","hotbar":0}
+{"cmd":"wait","ms":300}
+{"cmd":"trace","id":29,"count":8}
+{"cmd":"trace","id":27,"count":8}
+{"cmd":"wait","ms":1000}
+
+// ===== 4. JUMP-ATTACK #2 (descending, ~350 ms, second timing window) =====
+{"cmd":"jump"}
+{"cmd":"wait","ms":350}
+{"cmd":"attack","entity_name":"cow","hotbar":0}
+{"cmd":"wait","ms":300}
+{"cmd":"trace","id":29,"count":8}
+{"cmd":"trace","id":27,"count":8}
+{"cmd":"wait","ms":1000}
+
+// ===== 5. TRANSPORT HEALTH =====
+{"cmd":"assert","metric":"decode_errors","op":"==","value":0}
+{"cmd":"assert","metric":"send_errors","op":"==","value":0}
+{"cmd":"assert","metric":"violations","op":"==","value":0}
+{"cmd":"dump"}
+{"cmd":"quit"}

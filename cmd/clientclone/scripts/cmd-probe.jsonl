@@ -1,0 +1,8 @@
+// Command plumbing probe: CommandLine is sent without the leading slash.
+{"cmd":"wait","ms":2500}
+{"cmd":"command","message":"/time query daytime"}
+{"cmd":"wait","ms":800}
+{"cmd":"command","message":"/give @s oak_log 8"}
+{"cmd":"wait","ms":1500}
+{"cmd":"dump"}
+{"cmd":"quit"}

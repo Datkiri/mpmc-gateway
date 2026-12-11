@@ -1,0 +1,49 @@
+{"cmd":"wait","ms":65000}
+// 2026-12-03 — focused LIVE check of the four new interaction primitives.
+// No craft / furnace / trade: those have known host-drop behaviour on 1.21.0
+// and are tracked separately. This script must pass end-to-end.
+{"cmd":"wait","ms":3500}
+{"cmd":"assert","metric":"spawned","op":"==","value":true}
+
+{"cmd":"chat","message":"primitives check"}
+{"cmd":"wait","ms":700}
+{"cmd":"assert","metric":"packet_Text","op":">","value":0}
+
+{"cmd":"command","message":"/give @s oak_log 16"}
+{"cmd":"wait","ms":1500}
+{"cmd":"assert","metric":"give_seen","op":">","value":0}
+
+// playeraction: jump (8), start break (0), drop item (4)
+{"cmd":"playeraction","action":8}
+{"cmd":"wait","ms":400}
+{"cmd":"playeraction","action":0,"bx":-26,"by":95,"bz":50}
+{"cmd":"wait","ms":400}
+{"cmd":"playeraction","action":4,"bx":-26,"by":95,"bz":50}
+{"cmd":"wait","ms":600}
+
+// useitem: click air (1), use-as-attack (3)
+{"cmd":"useitem","action_type":1}
+{"cmd":"wait","ms":400}
+{"cmd":"useitem","action_type":3,"entity":1}
+{"cmd":"wait","ms":600}
+
+// entity: mouse-over (2), open inventory (4)
+{"cmd":"entity","action":4,"entity":1}
+{"cmd":"wait","ms":500}
+{"cmd":"entity","action":6}
+{"cmd":"wait","ms":700}
+
+// slot: inventory -> inventory
+{"cmd":"slot","src":29,"srcslot":0,"dst":29,"dstslot":5,"count":1,"op":"take"}
+{"cmd":"wait","ms":1000}
+
+// hotbar swap
+{"cmd":"hotbar","slot":1}
+{"cmd":"wait","ms":700}
+{"cmd":"assert","metric":"sent_MobEquipment","op":">","value":0}
+
+{"cmd":"assert","metric":"decode_errors","op":"==","value":0}
+{"cmd":"assert","metric":"send_errors","op":"==","value":0}
+{"cmd":"assert","metric":"violations","op":"==","value":0}
+{"cmd":"dump"}
+{"cmd":"quit"}

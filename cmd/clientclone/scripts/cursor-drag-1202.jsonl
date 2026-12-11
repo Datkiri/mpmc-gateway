@@ -1,0 +1,25 @@
+// 2026-12-02: fill the crafting grid via the CURSOR, declaring the cursor drag first.
+//
+// The live client's cold-start sequence was exactly this pair and both answered 0:
+//
+//	Take(n=64 ctr=29 slot=13 net=445 -> ctr=59 slot=0)
+//	Place(n=64 ctr=59 slot=0 -> ctr=13 slot=31)
+//
+// The harness sends the same two and gets status=50 on the first. The remaining
+// difference between the sessions is ServerboundCursorItemDrag (10 in the live session,
+// 0 for the harness) and ContainerOpen (12 vs 0). Interact(OpenInventory) does not make
+// this host send ContainerOpen, so the drag declaration is the one the harness can add.
+{"cmd":"wait","ms":12000}
+{"cmd":"assert","metric":"spawned","op":"==","value":true}
+{"cmd":"command","message":"/give @s oak_log 64"}
+{"cmd":"wait","ms":1500}
+{"cmd":"cursor","count":0}
+{"cmd":"wait","ms":400}
+{"cmd":"gridlift","slot":0,"count":64}
+{"cmd":"wait","ms":1200}
+{"cmd":"gridtop","count":64}
+{"cmd":"wait","ms":1500}
+{"cmd":"cursor","count":1}
+{"cmd":"wait","ms":400}
+{"cmd":"dump"}
+{"cmd":"quit"}

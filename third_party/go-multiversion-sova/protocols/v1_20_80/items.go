@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 
+	v671 "github.com/shawtymarco/go-multiversion/data/v671"
 	"github.com/sandertv/gophertunnel/minecraft/nbt"
 	"github.com/sandertv/gophertunnel/minecraft/protocol"
 )
@@ -169,23 +170,37 @@ func marshalStackRequestItem(io *wireIO, value *protocol.StackRequestItem) {
 	blockRuntimeID := value.BlockRuntimeID
 	if !io.reading {
 		if io.runtime == nil {
-			io.InvalidValue(value.Identifier, "stack request item identifier", "protocol 671 item mapping is not configured")
-			return
-		}
-		itemMapper := io.runtime.currentItemMapper()
-		if itemMapper == nil {
-			io.InvalidValue(value.Identifier, "stack request item identifier", "native item registry has not been observed")
-			return
-		}
-		var ok bool
-		networkID, ok = itemMapper.TargetRuntimeID(value.Identifier)
-		if !ok {
-			io.InvalidValue(value.Identifier, "stack request item identifier", "identifier is absent from protocol 671")
-			return
-		}
-		if blockRuntimeID > 0 {
-			mapped, _, _ := io.runtime.blocks.MapNative(uint32(blockRuntimeID))
-			blockRuntimeID = int32(mapped)
+			// clientclone uses New() (wire-only) so the item census keeps the
+			// protocol's own wire IDs. There is no native registry to translate
+			// through: resolve the identifier directly against the pinned 671
+			// item table. Without this, every stack request panics.
+			items, err := v671.Items()
+			if err != nil {
+				io.InvalidValue(value.Identifier, "stack request item identifier", err.Error())
+				return
+			}
+			var ok bool
+			networkID, ok = items[value.Identifier]
+			if !ok {
+				io.InvalidValue(value.Identifier, "stack request item identifier", "identifier is absent from protocol 671")
+				return
+			}
+		} else {
+			itemMapper := io.runtime.currentItemMapper()
+			if itemMapper == nil {
+				io.InvalidValue(value.Identifier, "stack request item identifier", "native item registry has not been observed")
+				return
+			}
+			var ok bool
+			networkID, ok = itemMapper.TargetRuntimeID(value.Identifier)
+			if !ok {
+				io.InvalidValue(value.Identifier, "stack request item identifier", "identifier is absent from protocol 671")
+				return
+			}
+			if blockRuntimeID > 0 {
+				mapped, _, _ := io.runtime.blocks.MapNative(uint32(blockRuntimeID))
+				blockRuntimeID = int32(mapped)
+			}
 		}
 	}
 	stack := protocol.ItemStack{

@@ -1,0 +1,7 @@
+// 2026-12-02: connectivity smoke test against the SECOND relay instance, which listens
+// on RakNet 19166 (the user-facing one speaks NetherNet on 19164 and the harness has no
+// NetherNet client). Same host: Bedrock 1.21.0.03 / protocol 685.
+{"cmd":"wait","ms":12000}
+{"cmd":"assert","metric":"spawned","op":"==","value":true}
+{"cmd":"dump"}
+{"cmd":"quit"}

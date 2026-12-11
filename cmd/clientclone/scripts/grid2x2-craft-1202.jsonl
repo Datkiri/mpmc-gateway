@@ -1,0 +1,26 @@
+// 2026-12-02 (run C): craft from the PLAYER'S 2x2 grid, with no container screen at all.
+//
+// Why: opening a crafting table through a scripted UseItemTransactionData is unreliable —
+// `openworkbench` verified five heights in a row and the host answered no ContainerOpen,
+// so every 3x3 grid request (ctr=13 slots 32..40) is answered 50 FailedToValidateDstSlot.
+//
+// But the 2x2 grid is a different story. `Consume(n=16 ctr=13 slot=31 net=0)` was
+// answered **7 InvalidCraftRequest**, not 50 — the destination slot VALIDATED, the request
+// failed only because the cell was empty. That is the signature of a container that
+// exists without a screen: ContainerCraftingInput slots 28..31 are the player's own 2x2
+// grid and are always present, while 32..40 only exist while a table screen is open.
+//
+// So this script fills slot 31 and crafts from it. If the craft is accepted here, the
+// screen was never the blocker for crafting and the split can be exercised end to end.
+{"cmd":"wait","ms":12000}
+{"cmd":"assert","metric":"spawned","op":"==","value":true}
+{"cmd":"command","message":"/give @s oak_log 64"}
+{"cmd":"wait","ms":1500}
+{"cmd":"recipes","item":"oak_planks"}
+{"cmd":"gridput","slot":0,"count":1,"dst":31,"out":"take"}
+{"cmd":"wait","ms":1500}
+{"cmd":"dump"}
+{"cmd":"craft","item":"oak_planks","mode":"craft","count":1,"consume":1,"total":4,"out":"take","grid":31,"stages":1}
+{"cmd":"wait","ms":2500}
+{"cmd":"dump"}
+{"cmd":"quit"}

@@ -1,0 +1,16 @@
+// TASK #19 - DECISIVE CRIT EXPERIMENT: VIEWER CLIENT.
+//
+// Protocol: 671 client -> relay -> BDS 1.26.60 (2225).
+// This client must start FIRST and must NOT be given -console-bridge.
+// It exists only to observe H->C Animate(CriticalHit), ActorEvent and
+// UpdateAttributes packets sent by the host to viewers of the attacker.
+//
+// Relay: -listen 127.0.0.1:19166 -host-raknet 127.0.0.1:19172 -client-proto 671,685 -host-proto 2225 -audit -dumpc2h 30
+// Launch: clientclone.exe -addr 127.0.0.1:19166 -proto 671 -auto -name CritObserver -duration 90s -json /path/to/bds-console/crit-671-qa19-observer.json -script <this file>
+//
+// No console commands: the observer must not provision or target anything.
+
+{"cmd":"wait","ms":3000}
+{"cmd":"dump"}
+{"cmd":"wait","ms":60000}
+{"cmd":"quit"}

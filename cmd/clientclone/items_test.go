@@ -185,9 +185,14 @@ func TestObserveItemsIsNoopBeforeIndexReady(t *testing.T) {
 func TestBlockClickQueuesInteraction(t *testing.T) {
 	s := newSession(config{proto: 2225, noAck: true})
 	s.joined = true
+	blockID := uint32(1752181952) // the crafting-table runtime ID the host announced
 	bx, by, bz, face := int32(1), int32(64), int32(2), int32(1)
+	// The runtime ID has to be named explicitly: a click whose BlockRuntimeID is 0 (air)
+	// is silently ignored by the host, so blockClick refuses to guess one. Measured
+	// 2026-12-02 — that refusal is what made every "open a crafting table" attempt look
+	// like "the host never opens a container".
 	r := s.blockClick("click", command{
-		BlockX: &bx, BlockY: &by, BlockZ: &bz, Face: &face,
+		BlockX: &bx, BlockY: &by, BlockZ: &bz, Face: &face, BlockRuntimeID: &blockID,
 	})
 	if !r.OK {
 		t.Fatalf("blockClick failed: %v", r.Error)

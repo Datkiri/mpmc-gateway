@@ -1,0 +1,14 @@
+// Crafting probe against a 1.21.0 host behind the relay.
+// Goal: prove the recipe book has named inputs and that a craft request is
+// accepted (status 0) instead of 35 = MismatchedRecipeForInputGridItems.
+{"cmd":"wait","ms":3000}
+{"cmd":"assert","metric":"spawned","op":"==","value":true}
+{"cmd":"recipes","item":"planks"}
+{"cmd":"dump"}
+{"cmd":"chat","message":"/give @s oak_log 8"}
+{"cmd":"wait","ms":2000}
+{"cmd":"dump"}
+{"cmd":"craft","item":"planks","mode":"auto"}
+{"cmd":"wait","ms":2500}
+{"cmd":"dump"}
+{"cmd":"quit"}

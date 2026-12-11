@@ -1,0 +1,23 @@
+// 2026-12-02: give the bot an OPEN container so the crafting grid is addressable.
+//
+// Without an open container the host answers status=50 for any cursor slot and drops
+// the session on any CraftingInput slot — the player's inventory being "always open"
+// is not enough, the cursor and the grid only exist while a screen is open. A real
+// client opens a block: /setblock a crafting table two blocks away and right-click it
+// through the real item-interaction path (the `click` command), then wait for the
+// host's ContainerOpen.
+{"cmd":"wait","ms":3500}
+{"cmd":"assert","metric":"spawned","op":"==","value":true}
+{"cmd":"command","message":"/setblock ~2 ~ ~2 crafting_table"}
+{"cmd":"wait","ms":900}
+{"cmd":"click","bx":-26,"by":95,"bz":50}
+{"cmd":"wait","ms":1500}
+{"cmd":"recipes","item":"oak_planks"}
+{"cmd":"command","message":"/give @s oak_log 16"}
+{"cmd":"wait","ms":1500}
+{"cmd":"gridfill","count":16}
+{"cmd":"wait","ms":1200}
+{"cmd":"gridtop","count":16}
+{"cmd":"wait","ms":1500}
+{"cmd":"dump"}
+{"cmd":"quit"}

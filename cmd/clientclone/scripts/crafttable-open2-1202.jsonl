@@ -1,0 +1,14 @@
+// 2026-12-02: open a crafting table from the harness, now with the block's real runtime ID.
+//
+// With BlockRuntimeID=0 (air) the host ignores UseItemOn entirely, which is why every
+// earlier attempt produced no ContainerOpen. The ID is learned from the UpdateBlock the
+// host sends after /setblock, and `click` now resolves it by position.
+{"cmd":"wait","ms":12000}
+{"cmd":"assert","metric":"spawned","op":"==","value":true}
+{"cmd":"command","message":"/setblock ~2 ~ ~ crafting_table"}
+{"cmd":"wait","ms":1200}
+{"cmd":"blockid"}
+{"cmd":"click","bx":-143,"by":77,"bz":-179}
+{"cmd":"wait","ms":2500}
+{"cmd":"dump"}
+{"cmd":"quit"}

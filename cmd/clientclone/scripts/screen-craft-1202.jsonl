@@ -1,0 +1,19 @@
+// 2026-12-02: the first craft attempt with a CONFIRMED open crafting-table screen.
+//
+// Everything before this run was confounded: the screen was never open, so the grid put
+// answered 50 and the Consume named an empty grid. openWorkbench now verifies ContainerOpen
+// before reporting success, and it did open (window=2 type=1 at y=80).
+{"cmd":"wait","ms":11000}
+{"cmd":"assert","metric":"spawned","op":"==","value":true}
+{"cmd":"openworkbench"}
+{"cmd":"wait","ms":1500}
+{"cmd":"assert","metric":"window_id","op":"!=","value":0}
+{"cmd":"command","message":"/give @s oak_log 64"}
+{"cmd":"wait","ms":1500}
+{"cmd":"gridput","slot":0,"count":32,"dst":32,"out":"take"}
+{"cmd":"wait","ms":1500}
+{"cmd":"dump"}
+{"cmd":"craft","item":"oak_planks","mode":"craft","count":1,"consume":1,"total":4,"out":"take","grid":32}
+{"cmd":"wait","ms":2500}
+{"cmd":"dump"}
+{"cmd":"quit"}

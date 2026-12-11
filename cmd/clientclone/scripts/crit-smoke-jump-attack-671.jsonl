@@ -1,0 +1,89 @@
+// 2026-12-04 — CRITICAL-HIT SMOKE: 671 client -> relay -> BDS 1.26.60 (2225).
+//
+// Goal: land a jump-attack on a mob so the HOST sends Animate(CriticalHit) back
+// to the client. Provisioning is INLINE via team-lead's clientclone `console`
+// command, which drives the BDS stdin console bridge. There is no `!cmd` chat
+// bridge and no out-of-band send.ps1 step in this script.
+//
+// ATTACK PRIMITIVE (changed 2026-12-04 after live measurement):
+//   `useitem action_type=3` (UseItemActionUseAsAttack) is a BLOCK SWIPE, not an
+//   entity attack. Two live runs through the audited relay produced ZERO H->C
+//   Animate packets and no CriticalHit line. The real Bedrock combat shape is
+//   InventoryTransaction(UseItemOnEntityTransactionData, ActionType=Attack),
+//   which the new `attack` command sends. Target is resolved at runtime with
+//   entity_name, so no hardcoded runtime ID and no spawn-coordinate dependency.
+//
+// CONSOLE CONTRACT:
+//   - Literal quoted clientclone -name (`CritSmoke`), never @s.
+//   - RELATIVE staging via `execute at @p run ...`: absolute coords are BANNED.
+//     World regeneration / spawn drift makes fixed coords unreliable: the stale
+//     `summon cow 53 70 38` and `summon cow 116 120 8` both logged "Unable to
+//     summon object" after a seed change, captured no AddActor, and `attack`
+//     then failed with entity_name "cow" matched no AddActor/AddPlayer.
+//   - `execute at @p run summon cow ~ ~1 ~2` spawns the cow 2 blocks ahead in
+//     the yaw=0 forward (+Z) direction, ~1 above the player's feet; it lands in
+//     reach without a lethal fall. NO dimension token in console commands.
+//   - Console summon WORKS with a live player connected (bds-stdout-probe2.log
+//     line 50 "Object successfully summoned").
+//   - Console-origin commands emit no player CommandOutput.
+//   - Provision promptly after `spawned`, before the final dump (ghost session).
+//   - `getblock` is not a valid BDS 1.26.60.6 command; do not add it.
+//   - The client MUST be launched with -console-bridge pointing at send.ps1;
+//     otherwise every `console` line answers "console needs -console-bridge".
+//
+// PROOF LINE (relay log; relay MUST be started with -audit):
+//
+//   xvrelay: AUDIT animate (H->C) n=<N> action=4 name=CriticalHit runtimeID=<player>
+//
+// Emitted by auditAnimateH2C() in cmd/xvrelay/audit.go:576, wired at
+// cmd/xvrelay/main.go:1958. animateName(4) == "CriticalHit" because
+// packet.AnimateActionCriticalHit == 4. C->H only ever carries SwingArm
+// (action=1), so a H->C `name=CriticalHit` is unambiguous host-side crit proof,
+// not a client-side prediction artifact.
+//
+// No harness assertion can observe the relay log — grep it after the run.
+// This file only asserts transport health so a clean log means the crit, if
+// present, was not accompanied by a protocol regression.
+//
+// Relay: -listen 127.0.0.1:19166 -host-raknet 127.0.0.1:19172 -client-proto 671,685 -host-proto 2225 -audit -dumpc2h 30
+// Client: -addr 127.0.0.1:19166 -proto 671 -auto -name CritSmoke -console-bridge "/path/to/send.ps1" -script <this file>
+
+// ===== 0. SPAWN + POSITION READBACK =====
+{"cmd":"wait","ms":3500}
+{"cmd":"assert","metric":"spawned","op":"==","value":true}
+{"cmd":"dump"}
+
+// ===== 1. PROVISION THE TARGET (immediately after spawn) =====
+{"cmd":"console","message":"execute at @p run summon cow ~ ~1 ~2"}
+{"cmd":"wait","ms":2500}
+{"cmd":"entities"}
+// Evidence: confirm a cow AddActor was captured and see its runtime ID / pos.
+{"cmd":"dump"}
+
+// ===== 2. FACE THE TARGET =====
+// CameraOrientation for yaw=0,pitch=0 is (0,0,1) i.e. +Z; pitch=0.2 rad (~11 deg
+// down) aims at a cow that has fallen to ground level ~2 blocks ahead.
+{"cmd":"look","yaw":0,"pitch":0.2}
+{"cmd":"wait","ms":300}
+
+// ===== 3. JUMP-ATTACK #1 (near apex, ~200 ms after the jump flag) =====
+// `jump` sets InputFlagJumping for exactly one PlayerAuthInput tick; the player
+// is airborne for ~10 ticks. Attacking while airborne is what makes the host
+// compute a critical hit.
+{"cmd":"jump"}
+{"cmd":"wait","ms":200}
+{"cmd":"attack","entity_name":"cow","hotbar":0}
+{"cmd":"wait","ms":1500}
+
+// ===== 4. JUMP-ATTACK #2 (descending, ~350 ms, second timing window) =====
+{"cmd":"jump"}
+{"cmd":"wait","ms":350}
+{"cmd":"attack","entity_name":"cow","hotbar":0}
+{"cmd":"wait","ms":1500}
+
+// ===== 5. TRANSPORT HEALTH =====
+{"cmd":"assert","metric":"decode_errors","op":"==","value":0}
+{"cmd":"assert","metric":"send_errors","op":"==","value":0}
+{"cmd":"assert","metric":"violations","op":"==","value":0}
+{"cmd":"dump"}
+{"cmd":"quit"}

@@ -1,0 +1,44 @@
+// 2026-12-03 — REVERSE DIRECTION live interaction matrix: 685 client -> 2225 BDS.
+// Correct topology: BDS 1.26.60 host (19172) + relay 19166 + clientclone -proto 685.
+// CommandRequest (packet 77) is a KNOWN defect in this direction (BDS rejects it),
+// so this script deliberately uses NO slash commands — only packets that work.
+{"cmd":"wait","ms":9000}
+{"cmd":"assert","metric":"spawned","op":"==","value":true}
+{"cmd":"assert","metric":"packet_LevelChunk","op":">","value":0}
+{"cmd":"assert","metric":"packet_SubChunk","op":">","value":0}
+
+// 1. chat (measured working in reverse on 2026-12-03)
+{"cmd":"chat","message":"reverse interaction matrix"}
+{"cmd":"wait","ms":900}
+{"cmd":"assert","metric":"packet_Text","op":">","value":0}
+
+// 2. player action: jump / start break / drop
+{"cmd":"playeraction","action":8}
+{"cmd":"wait","ms":400}
+
+// 3. use item: click air / use-as-attack
+{"cmd":"useitem","action_type":1}
+{"cmd":"wait","ms":400}
+{"cmd":"useitem","action_type":3,"entity":1}
+{"cmd":"wait","ms":600}
+
+// 4. entity interact: mouse-over / NPC-open
+{"cmd":"entity","action":4,"entity":1}
+{"cmd":"wait","ms":500}
+{"cmd":"entity","action":6}
+{"cmd":"wait","ms":700}
+
+// 5. generic slot op: inventory -> inventory
+{"cmd":"slot","src":29,"srcslot":0,"dst":29,"dstslot":5,"count":1,"op":"take"}
+{"cmd":"wait","ms":1000}
+
+// 6. hotbar swap
+{"cmd":"hotbar","slot":1}
+{"cmd":"wait","ms":700}
+{"cmd":"assert","metric":"sent_MobEquipment","op":">","value":0}
+
+{"cmd":"assert","metric":"decode_errors","op":"==","value":0}
+{"cmd":"assert","metric":"send_errors","op":"==","value":0}
+{"cmd":"assert","metric":"violations","op":"==","value":0}
+{"cmd":"dump"}
+{"cmd":"quit"}

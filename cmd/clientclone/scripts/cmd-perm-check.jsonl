@@ -1,0 +1,9 @@
+// Direct at 685: is default-player-permission-level=operator applied to a name
+// that has never joined before? (The first run of a name may be the only one
+// that picks up the property.)
+{"cmd":"wait","ms":2500}
+{"cmd":"command","message":"help","version":"57"}
+{"cmd":"wait","ms":900}
+{"cmd":"command","message":"time query daytime","version":"57"}
+{"cmd":"wait","ms":700}
+{"cmd":"quit"}

@@ -1,0 +1,24 @@
+// 2026-12-02: open the inventory screen first, then build a real Shift+Click state.
+//
+// The bot could not touch the cursor or the grid until it sent Interact(OpenInventory)
+// — the same packet a real client sends when the player taps the inventory button.
+// With the container open the host accepts cursor (59) and CraftingInput (13) slots,
+// so the whole path becomes testable:
+//   gridfill  : inventory -> cursor
+//   gridtop   : cursor -> crafting grid slot 31
+//   craft     : CraftRecipe(n=16) + CraftResults + Consume(16) + Place(64)
+{"cmd":"wait","ms":3500}
+{"cmd":"assert","metric":"spawned","op":"==","value":true}
+{"cmd":"recipes","item":"oak_planks"}
+{"cmd":"openinv"}
+{"cmd":"wait","ms":1200}
+{"cmd":"command","message":"/give @s oak_log 16"}
+{"cmd":"wait","ms":2000}
+{"cmd":"gridfill","count":16}
+{"cmd":"wait","ms":1200}
+{"cmd":"gridtop","count":16}
+{"cmd":"wait","ms":1500}
+{"cmd":"craft","item":"oak_planks","mode":"craft","count":16}
+{"cmd":"wait","ms":2500}
+{"cmd":"dump"}
+{"cmd":"quit"}

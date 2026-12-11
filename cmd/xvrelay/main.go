@@ -91,6 +91,14 @@ import (
 	"github.com/sandertv/gophertunnel/minecraft/protocol/login"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
 	"github.com/sandertv/gophertunnel/minecraft/resource"
+	v1_20_0 "github.com/shawtymarco/go-multiversion/protocols/v1_20_0"
+	v1_20_10 "github.com/shawtymarco/go-multiversion/protocols/v1_20_10"
+	v1_20_30 "github.com/shawtymarco/go-multiversion/protocols/v1_20_30"
+	v1_20_40 "github.com/shawtymarco/go-multiversion/protocols/v1_20_40"
+	v1_20_50 "github.com/shawtymarco/go-multiversion/protocols/v1_20_50"
+	v1_20_60 "github.com/shawtymarco/go-multiversion/protocols/v1_20_60"
+	v1_20_70 "github.com/shawtymarco/go-multiversion/protocols/v1_20_70"
+	v1_20_80 "github.com/shawtymarco/go-multiversion/protocols/v1_20_80"
 	v1_21_0 "github.com/shawtymarco/go-multiversion/protocols/v1_21_0"
 	v1_21_100 "github.com/shawtymarco/go-multiversion/protocols/v1_21_100"
 	v1_21_110 "github.com/shawtymarco/go-multiversion/protocols/v1_21_110"
@@ -305,6 +313,28 @@ type session struct {
 	// because of large chest block-entity NBT) in under a second ⇒ it dropped RakNet itself.
 	// Once the client can ask for itself, we must stop pushing on its behalf.
 	clientRequested atomic.Bool
+	// splitMu guards splits: the Shift+Click craft-many expansion. One client request
+	// becomes N single-craft requests (the only shape a 685 host accepts) and the N
+	// answers are folded back into one. See craft_split.go.
+	splitMu sync.Mutex
+	splits  map[int32]*splitGroup
+	// splitNext allocates request IDs for the members of an expanded craft. It starts far
+	// outside the range a client uses (clients count down from -1, live samples sit at
+	// -300..-400), so a member's answer can never be mistaken for the answer to a request
+	// the client itself sent.
+	splitNext int32
+	// splitPending holds the members of an expanded craft that have not been sent yet.
+	//
+	// ★ THEY MUST RIDE ON THE CLIENT'S OWN PlayerAuthInput TICKS. The first version put
+	// them in a standalone ItemStackRequest packet, which is fatal: a 685 host drops the
+	// player on a standalone request (see stack_requests.go, "a 1.21.0 host kills the
+	// standalone form"), and batching N requests into one packet is not something a client
+	// ever does. Sending one member per subsequent client tick keeps every request in the
+	// carrier the host is measured to accept, and needs no invented Tick values — a
+	// duplicate Tick is itself fatal (see the note on Varint32 RequestID).
+	//
+	// Access is guarded by splitMu.
+	splitPending []protocol.ItemStackRequest
 }
 
 // ── GameVersion override wrapper ────────────────────────────────────────────────────
@@ -1085,7 +1115,7 @@ func legacy1001LevelChunkPacket(src *packet.LevelChunk) *packet.Unknown {
 //	2225 -> the native codec of the tree being built (1.26.60)
 func resolveProto(id int32) (minecraft.Protocol, bool) {
 	switch id {
-	case 685, 712, 729, 748, 766, 776, 786, 800, 818, 827, 844, 859, 898, 924, 944, 975:
+	case 589, 594, 618, 622, 630, 649, 662, 671, 685, 712, 729, 748, 766, 776, 786, 800, 818, 827, 844, 859, 898, 924, 944, 975:
 		p, err := historicalCodec(id)
 		if err != nil {
 			slog.Error("historical codec initialization failed", "protocol", id, "error", err)
@@ -1157,6 +1187,22 @@ func registryAwareCodec(id int32) (minecraft.Protocol, error) {
 		return nil, fmt.Errorf("native %d item registry: %w", blocktranslate.NativeProtocol, err)
 	}
 	switch id {
+	case 589:
+		return v1_20_0.NewWithRegistries(reg, items)
+	case 594:
+		return v1_20_10.NewWithRegistries(reg, items)
+	case 618:
+		return v1_20_30.NewWithRegistries(reg, items)
+	case 622:
+		return v1_20_40.NewWithRegistries(reg, items)
+	case 630:
+		return v1_20_50.NewWithRegistries(reg, items)
+	case 649:
+		return v1_20_60.NewWithRegistries(reg, items)
+	case 662:
+		return v1_20_70.NewWithRegistries(reg, items)
+	case 671:
+		return v1_20_80.NewWithRegistries(reg, items)
 	case 685:
 		return v1_21_0.NewWithRegistries(reg, items)
 	case 712:
@@ -1264,7 +1310,7 @@ func proto2193() minecraft.Protocol {
 
 func adapterHasRegistry(id int32) bool {
 	switch id {
-	case 685, 712, 729, 748, 766, 776, 786, 800, 818, 827, 844, 859, 898, 924, 944, 975:
+	case 589, 594, 618, 622, 630, 649, 662, 671, 685, 712, 729, 748, 766, 776, 786, 800, 818, 827, 844, 859, 898, 924, 944, 975:
 		_, err := historicalCodec(id)
 		return err == nil
 	case 1001:
@@ -1395,6 +1441,22 @@ func gameDataItemsFor(clientProto int32, hostItems []protocol.ItemEntry, keepHos
 // not its own, but StartGame still declares the real version.
 func protocolForVersion(v string) int32 {
 	switch v {
+	case "1.20.0", "1.20.1":
+		return 589
+	case "1.20.10", "1.20.11", "1.20.12", "1.20.13", "1.20.14", "1.20.15":
+		return 594
+	case "1.20.30", "1.20.31", "1.20.32":
+		return 618
+	case "1.20.40", "1.20.41":
+		return 622
+	case "1.20.50", "1.20.51":
+		return 630
+	case "1.20.60", "1.20.61", "1.20.62":
+		return 649
+	case "1.20.70", "1.20.71", "1.20.72", "1.20.73":
+		return 662
+	case "1.20.80", "1.20.81":
+		return 671
 	case "1.21.40", "1.21.41", "1.21.43", "1.21.44":
 		return 748
 	case "1.21.50", "1.21.51":
@@ -1790,6 +1852,17 @@ func relay(from, to *minecraft.Conn, dir string, trace int) {
 			}
 		}
 		if dir == "C->H" {
+			// ★ 1.26.x hosts require CommandRequest.Version to be the literal string
+			// "latest". Older clients send a varint (decoded here as "1"/"2"), and the
+			// native 2225 writer would forward that numeric string, which BDS rejects
+			// with a boilerplate "Command exceeds maximum size of 512 characters"
+			// packet violation that kills the session. Measured 2026-12-04: direct
+			// native 2225 with version="latest" runs /give cleanly; version="1" dies.
+			if cmd, ok := pk.(*packet.CommandRequest); ok && to.Proto().ID() == 2225 && cmd.Version != "latest" {
+				cloned := *cmd
+				cloned.Version = "latest"
+				pk = &cloned
+			}
 			// A registry-aware client codec already translated item and block IDs in
 			// ConvertToLatest (client conn read). Running the reverse block mapper on
 			// those NATIVE IDs is a DOUBLE MAP: the clicked/placed block silently
@@ -1802,6 +1875,42 @@ func relay(from, to *minecraft.Conn, dir string, trace int) {
 					return
 				}
 				pk = translated
+			}
+			// ★ Shift+Click craft-many. A 685 host performs exactly ONE craft per
+			// request: a 16-craft request answers status 21 ConsumedTooMuchFromSlot no
+			// matter where the count is carried (measured ~40 times, see
+			// craft_split.go). So the request is EXPANDED into N single-craft requests
+			// — the shape the same host answers 0 — and the N answers are folded back
+			// into one on the H->C side.
+			if value, ok := sessions.Load(from); ok {
+				if rewritten, n, drop := value.(*session).splitMultiCraft(pk); n > 0 {
+					if drop {
+						// The original batch became queued tick members. Writing an empty
+						// ItemStackRequest makes BDS 1.26.60 violate packet 144.
+						skipped++
+						continue
+					}
+					pk = rewritten
+					if craftSplitLogged.Add(1) <= 20 {
+						slog.Info("xvrelay: Shift+Click craft expanded into single crafts for the 685 host",
+							"members", n)
+					}
+				}
+				// Members beyond the first ride on the client's own following ticks: a
+				// standalone request or a batched one is fatal to a 685 host.
+				if attached, ok2 := value.(*session).attachPendingCraft(pk); ok2 {
+					pk = attached
+				}
+			}
+			// Fallback for a request that cannot be split (no per-craft output to move):
+			// move the count into CraftResults.TimesCrafted. Harmless when it does not
+			// help, and it keeps the single-craft path untouched.
+			if rewritten, n := rewriteMultiCraft(pk); n > 0 {
+				pk = rewritten
+				if craftRewriteLogged.Add(1) <= 20 {
+					slog.Info("xvrelay: multi-craft count moved into CraftResults.TimesCrafted for the 685 host",
+						"requests", n)
+				}
 			}
 			// ★ Measuring the 6-asked/3-answered gap: log the EXACT offsets the client asked for
 			// so they can be matched against the AUDIT entry of the returned SubChunk (capped at
@@ -1832,8 +1941,11 @@ func relay(from, to *minecraft.Conn, dir string, trace int) {
 			switch a := pk.(type) {
 			case *packet.PlayerAuthInput:
 				auditAuthInput(a)
+				auditJumpTick(a)
 			case *packet.ItemStackRequest:
 				auditStackRequest(a)
+			case *packet.Animate:
+				auditAnimate(a)
 			}
 		}
 		// AUDIT + VERIFY sit IMMEDIATELY BEFORE the write ⇒ they measure the exact bytes the
@@ -1841,10 +1953,39 @@ func relay(from, to *minecraft.Conn, dir string, trace int) {
 		// (Placed before the normalisation they used to false-alarm on the host's 0xFFFFFFFE
 		// sentinel.)
 		if dir == "H->C" {
+			if auditOn {
+				if a, ok := pk.(*packet.Animate); ok {
+					auditAnimateH2C(a)
+				}
+			}
+			// ★ Fold the host's answers to an expanded Shift+Click craft back into ONE
+			// response under the client's own request ID. The client asked one question
+			// and its prediction covers all N crafts; N answers with N unknown IDs would
+			// be discarded and the client would keep its (now wrong) prediction.
+			if resp, ok := pk.(*packet.ItemStackResponse); ok {
+				if value, ok2 := sessions.Load(to); ok2 {
+					if folded, changed := value.(*session).foldSplitResponses(resp); changed {
+						if len(folded.Responses) == 0 {
+							// Every response in this packet belonged to an unfinished
+							// group: nothing to say to the client yet.
+							continue
+						}
+						pk = folded
+					}
+				}
+			}
 			// ★ A 1.21.0 host has no creative groups; a modern client cannot lay out
 			// a single creative item without them. Runs before verifyPacket so the
 			// check measures exactly what will be encoded.
 			fillCreativeGroups(pk)
+			// ★ The host's ONLY statement about why it rejected a packet, and the
+			// one signal that survives a dead socket. Never gate this behind -audit:
+			// without it a rejected request looks like a silent disconnect.
+			if a, ok := pk.(*packet.PacketViolationWarning); ok {
+				slog.Warn("xvrelay: ★ HOST PACKET VIOLATION",
+					"type", a.Type, "severity", a.Severity,
+					"packetID", a.PacketID, "context", a.ViolationContext)
+			}
 			if auditOn {
 				switch a := pk.(type) {
 				case *packet.SubChunk:
@@ -1863,15 +2004,6 @@ func relay(from, to *minecraft.Conn, dir string, trace int) {
 					auditStackResponse(a)
 				case *packet.CraftingData:
 					auditCraftingData(a)
-				case *packet.PacketViolationWarning:
-					// ★ The host's ONLY statement about why it rejected a packet, and the
-					// one signal that survives a dead socket. The message text is what
-					// distinguishes "structure too short" from "parsed, final enum invalid".
-					// Always logged, not gated behind a flag: without it a rejected request
-					// looks like a silent disconnect.
-					slog.Warn("xvrelay: ★ HOST PACKET VIOLATION",
-						"type", a.Type, "severity", a.Severity,
-						"packetID", a.PacketID, "context", a.ViolationContext)
 				}
 			}
 			if !verifyPacket(pk, to.Proto()) {
@@ -2175,19 +2307,34 @@ func probeTargetsFor(ports []int) []*net.UDPAddr {
 func discoverWorlds(ctx context.Context, timeout time.Duration, ingress lansignal.Options) (*lansignal.Signaling, error) {
 	localPorts := mcport.Find()
 	addr := "0.0.0.0:7551"
-	if len(localPorts) > 0 {
+	sharedPort := true
+	if os.Getenv("XVER_DISCOVERY_EPHEMERAL") == "1" {
+		// A BDS with transport=nethernet ALSO binds UDP 7551. On Windows two
+		// SO_REUSEADDR sockets share broadcast datagrams but not unicast ones,
+		// so an OFFER sent to 192.168.x.x:7551 can be delivered to this relay
+		// instead of the host and the WebRTC dial times out. Bind an ephemeral
+		// port instead: the host still answers our RequestPacket to the source
+		// port, and 7551 stays owned by BDS.
+		addr = "0.0.0.0:0"
+		sharedPort = false
+	} else if len(localPorts) > 0 {
 		addr = "0.0.0.0:0"
 		slog.Info("xvrelay: Minecraft local giữ UDP port ⇒ probe trực tiếp",
 			"ports", mcport.Describe(localPorts))
 	}
 	extra := probeTargetsFor(localPorts)
 	opts := lansignal.Options{
-		Addr:            addr,
-		Log:             slog.Default(),
-		ExtraBroadcasts: extra,
-		Announce:        ingress.Announce,
-		Advertise:       ingress.Advertise,
-		Broadcasts:      ingress.Broadcasts,
+		Addr:              addr,
+		Log:               slog.Default(),
+		ExtraBroadcasts:   extra,
+		Announce:          ingress.Announce,
+		Advertise:         ingress.Advertise,
+		Broadcasts:        ingress.Broadcasts,
+		DisableSharedPort: !sharedPort,
+		// The host may itself own UDP 7551 (BDS transport=nethernet). Keep
+		// discovery on 7551 but send OFFER/candidates from an ephemeral socket
+		// so Windows cannot hand the unicast OFFER to this process.
+		SplitSignalSocket: sharedPort,
 	}
 	ls, err := lansignal.Listen(opts)
 	if err != nil {
@@ -2211,8 +2358,21 @@ func discoverWorlds(ctx context.Context, timeout time.Duration, ingress lansigna
 				break
 			}
 		}
-		// Wait one more broadcast beat so every world is collected before choosing.
+// Wait one more broadcast beat so every world is collected before choosing.
 		if !firstMatch.IsZero() && time.Since(firstMatch) >= 2200*time.Millisecond {
+			// After we have a world, close the shared 7551 socket so the
+			// subsequent Offer signal is not intercepted by the shared bind.
+			// The sigConn (ephemeral) will be used exclusively for Offer/Answer.
+			if !opts.DisableSharedPort {
+				ls.Close()
+				opts2 := opts
+				opts2.Addr = "0.0.0.0:0"
+				opts2.DisableSharedPort = true
+				ls2, err := lansignal.Listen(opts2)
+				if err == nil {
+					ls = ls2
+				}
+			}
 			return ls, nil
 		}
 		select {
@@ -2221,6 +2381,17 @@ func discoverWorlds(ctx context.Context, timeout time.Duration, ingress lansigna
 			return nil, ctx.Err()
 		case <-deadline.C:
 			if !firstMatch.IsZero() {
+				// Also close shared socket on deadline path
+				if !opts.DisableSharedPort {
+					ls.Close()
+					opts2 := opts
+					opts2.Addr = "0.0.0.0:0"
+					opts2.DisableSharedPort = true
+					ls2, err := lansignal.Listen(opts2)
+					if err == nil {
+						ls = ls2
+					}
+				}
 				return ls, nil
 			}
 			peers := ls.Peers()
@@ -2228,7 +2399,7 @@ func discoverWorlds(ctx context.Context, timeout time.Duration, ingress lansigna
 			return nil, fmt.Errorf("no LAN world found after %s (peers=%d)", timeout, peers)
 		case <-tick.C:
 		}
-	}
+}
 }
 
 // usableWorld filters out worlds without a complete HostInfo. ServerData v6+ must carry a Nonce.
@@ -2674,9 +2845,11 @@ func handleConn(ctx context.Context, client *minecraft.Conn, ls *lansignal.Signa
 
 	// ★ State PRIVATE to this session — concurrent clients must not trample each other.
 	sess := &session{
-		capture: &spawnCapture{},
-		gate:    newSpawnPrefixGate(),
-		reqs:    newSubChunkRequests(),
+		capture:   &spawnCapture{},
+		gate:      newSpawnPrefixGate(),
+		reqs:      newSubChunkRequests(),
+		splits:    make(map[int32]*splitGroup),
+		splitNext: -1500000000,
 	}
 	sessions.Store(client, sess)
 	defer sessions.Delete(client)

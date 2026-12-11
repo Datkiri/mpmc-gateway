@@ -1,0 +1,6 @@
+// Direct-to-BDS isolation probe (proto 685): list the oak planks recipes so a
+// later craft can name an exact RecipeNetworkID.
+{"cmd":"wait","ms":2500}
+{"cmd":"assert","metric":"spawned","op":"==","value":true}
+{"cmd":"recipes","item":"oak_planks"}
+{"cmd":"quit"}

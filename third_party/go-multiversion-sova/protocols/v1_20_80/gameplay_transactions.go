@@ -71,6 +71,17 @@ func mapInventoryTransactionData(value protocol.InventoryTransactionData, items 
 				}
 			}
 		}
+		// The 1.20.80 wire has no TriggerType/ClientPrediction fields, so an
+		// upgrade to 2225 would otherwise leave them 0 (TriggerTypeUnknown /
+		// ClientPredictionFailure). The 2225 host then treats a valid block
+		// click as an untrusted prediction and never opens the container.
+		// ConvertToLatest (the client->host read path) maps with toNative, so
+		// fill them only there. toTarget is the 671 wire the client receives,
+		// which must stay byte-identical.
+		if direction == toNative {
+			cloned.TriggerType = protocol.TriggerTypePlayerInput
+			cloned.ClientPrediction = protocol.ClientPredictionSuccess
+		}
 		return &cloned, true
 	case *protocol.UseItemOnEntityTransactionData:
 		cloned := *data

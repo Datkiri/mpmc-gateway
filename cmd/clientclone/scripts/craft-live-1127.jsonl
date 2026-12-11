@@ -1,0 +1,12 @@
+// Live crafting verification 2026-11-27 through xvrelay (2225 -> 685).
+// Fresh build includes the Uint8 ingredient-count fix for AutoCraftRecipe.
+{"cmd":"wait","ms":3500}
+{"cmd":"assert","metric":"spawned","op":"==","value":true}
+{"cmd":"recipes","item":"oak_planks"}
+{"cmd":"command","message":"/give @s oak_log 8"}
+{"cmd":"wait","ms":2000}
+{"cmd":"dump"}
+{"cmd":"craft","item":"oak_planks","mode":"auto"}
+{"cmd":"wait","ms":2500}
+{"cmd":"dump"}
+{"cmd":"quit"}

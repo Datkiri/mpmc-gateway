@@ -183,6 +183,25 @@ func TestCommandParsingAndDispatch(t *testing.T) {
 	}
 }
 
+// snapshot() reports window_id and container_type as uint8, so `assert
+// window_id > 0` needs the narrow unsigned widths coerced just like uint64.
+func TestCompareNarrowUnsigned(t *testing.T) {
+	for _, c := range []struct {
+		actual any
+		want   any
+	}{
+		{uint8(2), 0},
+		{uint16(2), 0},
+		{uint32(2), 0},
+		{uint64(2), 0},
+	} {
+		pass, detail := compare(c.actual, ">", c.want)
+		if !pass {
+			t.Errorf("compare(%v, >, %v) failed: %s", c.actual, c.want, detail)
+		}
+	}
+}
+
 func TestCompareOperators(t *testing.T) {
 	cases := []struct {
 		actual, want any
@@ -217,19 +236,57 @@ func TestDimRangeAndChunkColumn(t *testing.T) {
 	}
 }
 
+// TestInputModeAB pins the -input-mode switch: PlayerAuthInput and the login
+// profile must agree, and the historical touch default must be unchanged.
+func TestInputModeAB(t *testing.T) {
+	cases := []struct {
+		label     string
+		mode      string
+		wantMode  uint32
+		wantModel int32
+	}{
+		{"unset keeps touch default", "", packet.InputModeTouch, packet.InteractionModelTouch},
+		{"touch", "touch", packet.InputModeTouch, packet.InteractionModelTouch},
+		{"mouse", "mouse", packet.InputModeMouse, packet.InteractionModelCrosshair},
+	}
+	for _, tc := range cases {
+		t.Run(tc.label, func(t *testing.T) {
+			pk := newSession(config{inputMode: tc.mode}).inputPacket()
+			if pk.InputMode != tc.wantMode || pk.InteractionModel != tc.wantModel {
+				t.Fatalf("input mode=%d model=%d, want %d/%d",
+					pk.InputMode, pk.InteractionModel, tc.wantMode, tc.wantModel)
+			}
+		})
+	}
+
+	d := clientData("Tester")
+	if d.CurrentInputMode != packet.InputModeTouch || d.DefaultInputMode != packet.InputModeTouch {
+		t.Fatalf("default login profile modes = %d/%d, want touch/touch", d.CurrentInputMode, d.DefaultInputMode)
+	}
+	m := clientDataFor("Tester", "mouse")
+	if m.CurrentInputMode != packet.InputModeMouse || m.DefaultInputMode != packet.InputModeMouse {
+		t.Fatalf("mouse login profile modes = %d/%d, want mouse/mouse", m.CurrentInputMode, m.DefaultInputMode)
+	}
+	if !validInputMode("touch") || !validInputMode("mouse") || validInputMode("keyboard") {
+		t.Fatal("validInputMode must accept only touch and mouse")
+	}
+}
+
 func TestInputPacketIsSafeForEveryProtocol(t *testing.T) {
 	// ★ UPDATED 2026-11-27: this test used to assert that NO flag is set by
 	// default, but inputPacket now sets InputFlagClientAckServerData (44) on
 	// every tick. That was a measured fix: without it a 1.21.0 host drops the
 	// session after a few seconds, which made every crafting measurement
-	// before 2026-11-26 unsound. The original guard is preserved in spirit:
-	// apart from that one deliberate flag, no newer flag ID may be set, or an
-	// older server will trip UnknownEnumOption.
+	// before 2026-11-26 unsound.
+	// ★ UPDATED again for the critical-hit fix: VerticalCollision ("grounded")
+	// is also set on the BASE flags on every non-airborne tick, and StartJumping
+	// on the take-off tick, so they must not be mistaken for a regression. The
+	// guard is preserved in spirit: no OTHER flag ID may be set by default.
 	checkFlags := func(t *testing.T, pk *packet.PlayerAuthInput, wantAck bool) {
 		t.Helper()
 		for i := 0; i < packet.InputFlagCount; i++ {
 			got := pk.InputData.Load(i)
-			want := wantAck && i == packet.InputFlagClientAckServerData
+			want := (wantAck && i == packet.InputFlagClientAckServerData) || i == packet.InputFlagVerticalCollision
 			if got != want {
 				t.Fatalf("flag %d = %t, want %t", i, got, want)
 			}
@@ -253,7 +310,8 @@ func TestInputPacketIsSafeForEveryProtocol(t *testing.T) {
 		t.Fatal("tick did not advance")
 	}
 
-	// -no-ack reproduces the pre-2026-11-26 behaviour and must set nothing.
+	// -no-ack suppresses only the server-data ack; the grounded flag still
+	// has to be present on a non-airborne tick.
 	noAck := newSession(config{proto: 1001, noAck: true})
 	checkFlags(t, noAck.inputPacket(), false)
 }

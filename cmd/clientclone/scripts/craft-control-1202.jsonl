@@ -1,0 +1,12 @@
+// 2026-12-02: control probe. A plain Take from a REAL occupied inventory slot into the
+// hotbar. Same envelope, same header, no craft action. If this returns status 0 while
+// `auto1` returns 7, the ItemStackRequest envelope is fine and only the craft action's
+// body is in question.
+{"cmd":"wait","ms":3500}
+{"cmd":"assert","metric":"spawned","op":"==","value":true}
+{"cmd":"command","message":"/give @s oak_log 8"}
+{"cmd":"wait","ms":2000}
+{"cmd":"craft","item":"oak_planks","mode":"control"}
+{"cmd":"wait","ms":2500}
+{"cmd":"dump"}
+{"cmd":"quit"}

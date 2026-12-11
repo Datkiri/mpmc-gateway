@@ -1,0 +1,7 @@
+// Bisect the packet-144 violation: same Take as stackid-isolate but with an
+// explicit non-zero StackNetworkID for the source stack.
+{"cmd":"wait","ms":3500}
+{"cmd":"slot","src":29,"srcslot":0,"dst":29,"dstslot":5,"count":1,"op":"take","net":1}
+{"cmd":"wait","ms":2000}
+{"cmd":"dump"}
+{"cmd":"quit"}

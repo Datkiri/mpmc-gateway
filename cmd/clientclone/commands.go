@@ -8,6 +8,9 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"sort"
+
+	"bedrock-cross-version-relay/internal/blocktranslate"
 
 	"github.com/google/uuid"
 	"strings"
@@ -31,6 +34,7 @@ type command struct {
 	Pitch   *float32 `json:"pitch,omitempty"`
 	On      *bool    `json:"on,omitempty"`
 	Slot    *int     `json:"slot,omitempty"`
+	Dst     *int     `json:"dst,omitempty"`
 	Message string   `json:"message,omitempty"`
 	// Version is the CommandRequest command-version. BDS picks its command
 	// parser with it, so it must be a plausible current version rather than 0.
@@ -48,6 +52,39 @@ type command struct {
 	Item   string `json:"item,omitempty"`   // output name substring when recipe is 0
 	Mode   string `json:"mode,omitempty"`   // "auto" (default, recipe book) or "craft" (grid)
 	Count  int    `json:"count,omitempty"`  // NumberOfCrafts, default 1
+	Net    *int32 `json:"net,omitempty"`    // diagnostic override for the source stack network id
+	// Consume and Total override the two counts the craft trailer derives from
+	// Count, so a sweep can vary ONE of {times, consume, place total} at a time.
+	// The live host rejects a 16-craft request with status=21
+	// ConsumedTooMuchFromSlot while the grid holds 57, so the rule it applies is
+	// not `consume <= slot count` and has to be isolated by measurement.
+	Consume *int `json:"consume,omitempty"`
+	Total   *int `json:"total,omitempty"`
+	Results *int `json:"results,omitempty"`
+	// Grid is the crafting-input slot the Consume action names. The 2x2 grid inside the
+	// player inventory is 28..31; an open crafting table adds a 3x3 grid at 32..40, and
+	// a Consume that names the wrong one is answered by killing the session (measured
+	// 2026-12-02: grid filled at 32, Consume naming 31 -> connection died).
+	Grid *int `json:"grid,omitempty"`
+	// SkipResults drops the CraftResults action from a craft request.
+	//
+	// gophertunnel's own documentation for CraftResultsDeprecatedStackRequestAction says
+	// it is "an additional, deprecated packet sent by the client after crafting... It
+	// shouldn't be used." The host has no need for it, and its 685 body is the one action
+	// this harness cannot get parsed: measured 2026-12-02, a 0-item list needs 4 extra
+	// bytes and a 1-item list survives no padding at all. Dropping it leaves
+	// CraftRecipe + Consume + output, which is a complete craft.
+	SkipResults *bool `json:"skipresults,omitempty"`
+	// Cursor moves the craft output onto the CURSOR instead of a free inventory slot, which
+	// is the shape the live client used for the one craft this host answered status=0:
+	// `Take(n=4 ctr=60 slot=50 net=-361 -> ctr=59 slot=0)`.
+	Cursor *bool `json:"cursor,omitempty"`
+	// Stages truncates a craft request to its first N actions, to bisect which action
+	// a 1.21.0 host refuses to parse (0 = all four).
+	Stages *int `json:"stages,omitempty"`
+	// Out selects the output action: "take" (the shape this host is measured to
+	// accept) or "place" (what a 1.26.60 client sends). Default take.
+	Out string `json:"out,omitempty"`
 	// Pad appends that many empty filter strings, one byte each, to bisect the
 	// expected length of a hand-built stack request.
 	Pad int `json:"pad,omitempty"`
@@ -59,12 +96,53 @@ type command struct {
 	Face           *int32  `json:"face,omitempty"`
 	ActionType     *uint32 `json:"action_type,omitempty"`
 	BlockRuntimeID *uint32 `json:"block_runtime_id,omitempty"`
+	// BlockName is the case-insensitive identifier hint for "clickname". The
+	// target position and runtime ID are resolved from the UpdateBlock stream,
+	// because relative /setblock staging chooses coordinates on the host.
+	BlockName string `json:"block,omitempty"`
+	// Generic world interactions (interact.go). Action is the protocol.PlayerAction*
+	// id for "playeraction" and a packet.InteractAction* id for "entity". Rx/Ry/Rz
+	// is the ResultPosition of a PlayerAction and defaults to BlockX/Y/Z. Entity is
+	// the target runtime ID. HeldItem is an item name resolved through GameData.
+	// Hotbar is an alias for Slot so scripts can spell the hotbar slot either way.
+	Action  *int32  `json:"action,omitempty"`
+	ResultX *int32  `json:"rx,omitempty"`
+	ResultY *int32  `json:"ry,omitempty"`
+	ResultZ *int32  `json:"rz,omitempty"`
+	Entity  *uint64 `json:"entity,omitempty"`
+	// EntityName selects a target entity by substring of its AddActor EntityType
+	// (e.g. "villager"), resolving the runtime ID from packets seen this session.
+	// Set this INSTEAD of Entity when the runtime ID is not known ahead of time.
+	EntityName string `json:"entity_name,omitempty"`
+	HeldItem   string `json:"held_item,omitempty"`
+	Hotbar     *int   `json:"hotbar,omitempty"`
+	// Slot command: Window is the container ID from ContainerOpen; Src/Dst are
+	// explicit source/destination container IDs (they override Window). SrcSlot
+	// and DstSlot are indices inside those containers; Op is "take" (default) or
+	// "place". Dst (json:"dst") is reused as the destination container ID here,
+	// while Slot is the default source slot.
+	Window  *int `json:"window,omitempty"`
+	Src     *int `json:"src,omitempty"`
+	SrcSlot *int `json:"srcslot,omitempty"`
+	DstSlot *int `json:"dstslot,omitempty"`
 	// TraceID narrows a "trace" command to one packet ID (0 = every packet).
 	TraceID uint32 `json:"id,omitempty"`
 	// Hex is a raw payload for "raw", sent verbatim as packet "id" (default
 	// 147, ItemStackRequest). It bypasses the adapter's marshal completely, so
 	// it is the only way to bisect what the host expects byte by byte.
 	Hex string `json:"hex,omitempty"`
+	// WireID overrides the header packet ID used by "raw" when the adapter ROM
+	// renumbers this packet family. The script-level "id" doubles as the trace
+	// filter (TraceID), so an adapter whose wire IDs differ from the native
+	// model (proto 1001 renumbers ModalFormResponse to 93 while player-skin
+	// keeps 101) sends raw packet.Unknown through a type switch keyed by the
+	// marshals map, which panics on ID collisions. Sending a real typed packet
+	// through ConvertFromLatest avoids that switch entirely.
+	WireID *uint32 `json:"wire_id,omitempty"`
+	// Full asks "trace" to emit the complete packet payload instead of the
+	// first 48 bytes, so attribute values later in an UpdateAttributes list
+	// (e.g. minecraft:health) can be decoded by the caller.
+	Full bool `json:"full,omitempty"`
 }
 
 type result struct {
@@ -108,6 +186,12 @@ func compare(actual any, op string, want any) (bool, string) {
 			return float64(n), true
 		case int64:
 			return float64(n), true
+		case uint8:
+			return float64(n), true
+		case uint16:
+			return float64(n), true
+		case uint32:
+			return float64(n), true
 		case uint64:
 			return float64(n), true
 		case json.Number:
@@ -147,6 +231,104 @@ func compare(actual any, op string, want any) (bool, string) {
 	default:
 		return false, fmt.Sprintf("operator %q not applicable to %T vs %T", op, actual, want)
 	}
+}
+
+// resolveBlockIDName is the small hash-vs-index choice used by clickname. With
+// StartGame UseBlockNetworkIDHashes, UpdateBlock carries a state hash instead
+// of a dense palette index; HashToState is the faithful inverse of StateHash.
+// A dense index outside the palette is reported with ok=false (skip), while an
+// unknown hash is an error: it is likely a custom resource-pack block.
+func resolveBlockIDName(proto int32, id uint32, hashed bool) (name string, ok bool, err error) {
+	if hashed {
+		name, _, ok = blocktranslate.HashToState(proto, id)
+		if !ok {
+			return "", false, fmt.Errorf("hash 0x%08x is not in the pinned palette for protocol %d", id, proto)
+		}
+		return name, true, nil
+	}
+	reg, err := blocktranslate.NativeRegistry(proto)
+	if err != nil {
+		return "", false, fmt.Errorf("block registry %d unavailable: %w", proto, err)
+	}
+	name, _, ok = reg.RuntimeIDToState(id)
+	return name, ok, nil
+}
+
+// resolveBlockName walks the ordered UpdateBlock log newest-first and returns
+// the newest live block whose identifier contains the hint. Entries at a
+// position already seen (including air) are skipped: the newer announcement
+// supersedes them, exactly as the host's final state does.
+func (s *session) resolveBlockName(hint string) (protocol.BlockPos, uint32, error) {
+	want := strings.ToLower(strings.TrimSpace(hint))
+	if want == "" {
+		return protocol.BlockPos{}, 0, fmt.Errorf("clickname needs block (a substring of the block identifier)")
+	}
+	s.mu.Lock()
+	hashed := s.gd.UseBlockNetworkIDHashes
+	events := append([]updateBlockEvent(nil), s.blockEvents...)
+	proto := s.proto
+	if proto == 0 {
+		proto = s.cfg.proto
+	}
+	s.mu.Unlock()
+	if proto == 0 {
+		proto = blocktranslate.NativeProtocol
+	}
+	seen := make(map[protocol.BlockPos]bool)
+	for i := len(events) - 1; i >= 0; i-- {
+		e := events[i]
+		if seen[e.pos] {
+			continue
+		}
+		seen[e.pos] = true
+		if e.id == 0 {
+			continue // the slot was cleared after this announcement
+		}
+		name, ok, err := resolveBlockIDName(proto, e.id, hashed)
+		if err != nil {
+			return protocol.BlockPos{}, 0, err
+		}
+		if !ok || !strings.Contains(strings.ToLower(name), want) {
+			continue
+		}
+		return e.pos, e.id, nil
+	}
+	return protocol.BlockPos{}, 0, fmt.Errorf("clickname %q matched no UpdateBlock (run the staged setblock and wait)", hint)
+}
+
+// clickNameCommand resolves the newest live UpdateBlock matching the block
+// hint and clicks it through the same path as `click`. Relative /setblock
+// staging chooses the coordinates on the host, so the script names the block.
+func (s *session) clickNameCommand(c command) result {
+	const cmd = "clickname"
+	if c.BlockX != nil || c.BlockY != nil || c.BlockZ != nil {
+		return errResult(cmd, fmt.Errorf("clickname rejects absolute bx/by/bz; the block is resolved from UpdateBlock"))
+	}
+	s.mu.Lock()
+	beforeOpens := s.containerOpens
+	s.mu.Unlock()
+	pos, runtimeID, err := s.resolveBlockName(c.BlockName)
+	if err != nil {
+		return errResult(cmd, err)
+	}
+	bx, by, bz := pos.X(), pos.Y(), pos.Z()
+	res := s.blockClick(cmd, command{
+		Cmd: cmd, BlockX: &bx, BlockY: &by, BlockZ: &bz,
+		BlockRuntimeID: &runtimeID,
+		Face:           c.Face, ActionType: c.ActionType,
+		HeldItem: c.HeldItem, Hotbar: c.Hotbar,
+	})
+	if !res.OK {
+		return res
+	}
+	// A queued interaction is not an opened screen (openWorkbench lesson):
+	// wait for a NEW ContainerOpen before reporting success.
+	if !s.waitNewContainerOpen(beforeOpens, 1500*time.Millisecond) {
+		return errResult(cmd, fmt.Errorf("clickname %q clicked (%d,%d,%d) id=%d but the host sent no ContainerOpen",
+			c.BlockName, bx, by, bz, runtimeID))
+	}
+	return okResult(cmd, fmt.Sprintf("opened %s at (%d,%d,%d) runtime_id=%d (ContainerOpen)",
+		c.BlockName, bx, by, bz, runtimeID))
 }
 
 func (s *session) exec(c command) result {
@@ -290,7 +472,14 @@ func (s *session) exec(c command) result {
 		// origin back to the connecting player through it.
 		version := c.Version
 		if version == "" {
-			version = "1"
+			// 1.26.x (native 2225) requires the literal string "latest"; a numeric
+			// string is rejected with a boilerplate packet-77 violation. Older
+			// codecs (671/685) parse Version as a varint and need a number here.
+			if s.cfg.proto == 2225 {
+				version = "latest"
+			} else {
+				version = "1"
+			}
 		}
 		origin := s.identity
 		switch strings.ToLower(strings.TrimSpace(c.Origin)) {
@@ -302,18 +491,26 @@ func (s *session) exec(c command) result {
 		default:
 			return errResult(cmd, fmt.Errorf("origin must be identity, nil or random"))
 		}
-		err := s.send(&packet.CommandRequest{
-			CommandLine: line,
-			CommandOrigin: protocol.CommandOrigin{
-				Origin: protocol.CommandOriginPlayer,
-				UUID:   origin,
-			},
-			Version: version,
-		})
+		err := s.runCommand(line, origin, version)
 		if err != nil {
 			return errResult(cmd, err)
 		}
 		return okResult(cmd, fmt.Sprintf("sent CommandRequest %q", line))
+
+	case "openworkbench":
+		// Place a crafting table and OPEN it, retrying until the host announces the new
+		// block. This exists because every stack request whose destination is a crafting
+		// grid or the cursor answers 50 FailedToValidateDstSlot until a screen is open,
+		// and a screen only opens when a click echoes the block's real runtime ID.
+		//
+		// The bot's own s.pos is NOT the position the server resolves `~` against (it is
+		// off by a block after the spawn fall), so the table is placed with a relative
+		// command and the position is read back from the UpdateBlock the host sends.
+		pos, err := s.openWorkbench()
+		if err != nil {
+			return errResult(cmd, err)
+		}
+		return okResult(cmd, fmt.Sprintf("opened workbench at (%d,%d,%d)", pos.X(), pos.Y(), pos.Z()))
 
 	case "hotbar":
 		if err := s.requireJoined(cmd); err != nil {
@@ -335,12 +532,78 @@ func (s *session) exec(c command) result {
 		}
 		return okResult(cmd, fmt.Sprintf("hotbar slot=%d", slot))
 
+	case "blockid":
+		// What `/setblock` produced: every position whose runtime ID is known, highest
+		// first, so the operator can see which block is the one just placed.
+		s.mu.Lock()
+		type row struct {
+			pos protocol.BlockPos
+			id  uint32
+		}
+		rows := make([]row, 0, len(s.blocks))
+		for pos, id := range s.blocks {
+			rows = append(rows, row{pos, id})
+		}
+		s.mu.Unlock()
+		if len(rows) == 0 {
+			return errResult(cmd, fmt.Errorf("no UpdateBlock seen yet; run a /setblock first"))
+		}
+		sort.Slice(rows, func(i, j int) bool { return rows[i].pos.Y() > rows[j].pos.Y() })
+		parts := make([]string, 0, len(rows))
+		for _, r := range rows {
+			parts = append(parts, fmt.Sprintf("(%d,%d,%d)=%d", r.pos.X(), r.pos.Y(), r.pos.Z(), r.id))
+		}
+		return okResult(cmd, strings.Join(parts, " "))
+
 	case "click":
 		// Right-click a block the way a vanilla client does, by attaching a
 		// UseItemTransactionData to the next PlayerAuthInput tick. This is what
 		// opens a furnace / anvil / smithing table / villager trade screen, so
 		// the relay's ContainerOpen translation can be exercised end to end.
 		return s.blockClick(c.Cmd, c)
+
+	case "clickname":
+		return s.clickNameCommand(c)
+
+	case "playeraction":
+		return s.playerActionCommand(c)
+
+	case "useitem":
+		return s.useItemCommand(c)
+
+	case "useitemstandalone":
+		return s.useItemStandaloneCommand(c)
+
+	case "entity":
+		return s.entityCommand(c)
+
+	case "attack":
+		return s.attackCommand(c)
+
+	case "useentity":
+		return s.useEntityCommand(c)
+
+	case "entities":
+		// Runtime IDs of every entity the host announced with AddActor/AddPlayer.
+		// A script can target one with {"cmd":"entity","entity_name":"villager"}
+		// instead of hardcoding an ID that is only valid for one session.
+		s.mu.Lock()
+		rows := make([]string, 0, len(s.entities))
+		for _, e := range s.entities {
+			rows = append(rows, fmt.Sprintf("%s rid=%d pos=(%.1f,%.1f,%.1f)",
+				e.kind, e.runtimeID, e.pos.X(), e.pos.Y(), e.pos.Z()))
+		}
+		s.mu.Unlock()
+		if len(rows) == 0 {
+			return errResult(cmd, fmt.Errorf("no AddActor/AddPlayer seen yet"))
+		}
+		return okResult(cmd, strings.Join(rows, " | "))
+
+	case "console":
+		return s.runConsoleCommand(c.Message)
+
+	case "slot":
+		return s.slotCommand(c)
 
 	case "form":
 		if err := s.requireJoined(cmd); err != nil {
@@ -463,22 +726,55 @@ func (s *session) exec(c command) result {
 		if err != nil {
 			return errResult(cmd, err)
 		}
-		if mode != "auto" && mode != "craft" && mode != "control" {
-			return errResult(cmd, fmt.Errorf("craft mode must be auto, craft, control or probe"))
+		if mode != "auto" && mode != "auto1" && mode != "craft" && mode != "control" {
+			return errResult(cmd, fmt.Errorf("craft mode must be auto, auto1, craft, control or probe"))
 		}
 		crafts := c.Count
 		if crafts <= 0 {
 			crafts = 1
 		}
-		pk, reqID, err := s.craftRequest(r, mode, byte(crafts))
+		consumeOverride, totalOverride, resultsOverride := 0, 0, 0
+		if c.Consume != nil {
+			consumeOverride = *c.Consume
+		}
+		if c.Total != nil {
+			totalOverride = *c.Total
+		}
+		if c.Results != nil {
+			resultsOverride = *c.Results
+		}
+		ov := craftOverrides{Consume: consumeOverride, Total: totalOverride, Results: resultsOverride, UseTake: true}
+		if strings.EqualFold(strings.TrimSpace(c.Out), "place") {
+			ov.UseTake = false
+		}
+		if c.Grid != nil {
+			ov.Grid = byte(*c.Grid)
+		}
+		if c.Stages != nil {
+			ov.Stages = *c.Stages
+		}
+		if c.Pad > 0 {
+			ov.Pad = c.Pad
+		}
+		if c.SkipResults != nil {
+			ov.SkipResults = *c.SkipResults
+		}
+		if c.Cursor != nil {
+			ov.Cursor = *c.Cursor
+		}
+		pk, reqID, err := s.craftRequest(r, mode, byte(crafts), ov)
 		if err != nil {
 			return errResult(cmd, err)
 		}
 		if err := s.sendStackRequest(pk); err != nil {
 			return errResult(cmd, err)
 		}
-		return okResult(cmd, fmt.Sprintf("sent ItemStackRequest req=%d mode=%s recipe=%d (%s out=%v)",
-			reqID, mode, r.NetworkID, r.RecipeID, r.Outputs))
+		grid := ov.Grid
+		if grid == 0 {
+			grid = botGridSlot
+		}
+		return okResult(cmd, fmt.Sprintf("sent ItemStackRequest req=%d mode=%s recipe=%d (%s out=%v times=%d consume=%d total=%d results=%d grid=%d gridNet=%d)",
+			reqID, mode, r.NetworkID, r.RecipeID, r.Outputs, crafts, consumeOverride, totalOverride, resultsOverride, grid, s.gridNet(grid)))
 
 	case "creative":
 		// Item source for an offline BDS: /give needs an operator, and
@@ -511,6 +807,170 @@ func (s *session) exec(c command) result {
 		}
 		return okResult(cmd, fmt.Sprintf("sent Take from created-output req=%d -> inventory slot %d", reqID, slot))
 
+	case "invmove":
+		// Calibration primitive: a plain inventory-to-inventory Take with explicit
+		// slots, so the (container, slot, stackNetworkID) triple can be swept and
+		// the slot mapping proved instead of assumed.
+		if err := s.requireJoined(cmd); err != nil {
+			return errResult(cmd, err)
+		}
+		src := byte(0)
+		if c.Slot != nil {
+			src = byte(*c.Slot)
+		}
+		dst := byte(10)
+		if c.Dst != nil {
+			dst = byte(*c.Dst)
+		}
+		pk, reqID, err := s.moveRequest(src, dst, byte(c.Count), c.Net)
+		if err != nil {
+			return errResult(cmd, err)
+		}
+		if err := s.sendStackRequest(pk); err != nil {
+			return errResult(cmd, err)
+		}
+		return okResult(cmd, fmt.Sprintf("sent Take inventory[%d] -> inventory[%d] req=%d", src, dst, reqID))
+
+	case "openinv":
+		// ★ MEASURED 2026-12-02: the bot could not touch the cursor or the crafting
+		// grid until it announced that the inventory screen was open. A real client
+		// sends Interact(OpenInventory) the moment the player taps the inventory
+		// button, and the host then treats the player's own container as open, which
+		// is what makes cursor (59) and CraftingInput (13) slots addressable.
+		// Without it: Place(inventory -> cursor) answers status=50 and
+		// Place(inventory -> grid) drops the session.
+		if err := s.requireJoined(cmd); err != nil {
+			return errResult(cmd, err)
+		}
+		if err := s.send(&packet.Interact{
+			ActionType:            packet.InteractActionOpenInventory,
+			TargetEntityRuntimeID: 0,
+		}); err != nil {
+			return errResult(cmd, err)
+		}
+		return okResult(cmd, "sent Interact(OpenInventory)")
+
+	case "gridfill":
+		// Put a stack into the player's own crafting grid so a manual-grid craft
+		// has something to consume. Without this every craft probe ran against an
+		// empty grid and the host answered status=7 for that reason alone.
+		if err := s.requireJoined(cmd); err != nil {
+			return errResult(cmd, err)
+		}
+		gridSlot := byte(botGridSlot)
+		if c.Slot != nil {
+			gridSlot = byte(*c.Slot)
+		}
+		pk, reqID, srcSlot, err := s.gridFillRequest(byte(c.Count), gridSlot, -1)
+		if err != nil {
+			return errResult(cmd, err)
+		}
+		if err := s.sendStackRequest(pk); err != nil {
+			return errResult(cmd, err)
+		}
+		return okResult(cmd, fmt.Sprintf("sent Take inventory[%d] -> cursor req=%d", srcSlot, reqID))
+
+	case "gridlift":
+		// Step 1 of the grid fill with an EXPLICIT source slot, byte for byte the
+		// move the live client made from a cold start (2026-12-02 20:34:55):
+		//
+		//	Take(n=64 ctr=29 slot=13 net=445 -> ctr=59 slot=0)   -> status=0
+		//
+		// `gridfill` picks the first occupied slot, which is the hotbar; the live
+		// client used a backpack slot (container 29, slot 13). This command exists
+		// so a sweep can reproduce the accepted triple exactly instead of hoping
+		// the auto-pick lands on it.
+		if err := s.requireJoined(cmd); err != nil {
+			return errResult(cmd, err)
+		}
+		srcHint := -1
+		if c.Slot != nil {
+			srcHint = *c.Slot
+		}
+		pk, reqID, srcSlot, err := s.gridFillRequest(byte(c.Count), botGridSlot, srcHint)
+		if err != nil {
+			return errResult(cmd, err)
+		}
+		if err := s.sendStackRequest(pk); err != nil {
+			return errResult(cmd, err)
+		}
+		return okResult(cmd, fmt.Sprintf("sent Take inventory[%d] -> cursor req=%d", srcSlot, reqID))
+
+	case "cursor":
+		// Signal the start (count=0) or end (count=1) of a cursor drag.
+		//
+		// ★ Why this exists (2026-12-02). Every harness request whose DESTINATION is the
+		// cursor (ctr=59) answers status=50 FailedToValidateDstSlot, while the live
+		// client's identical Take answered 0 — and the live session tallied
+		// ServerboundCursorItemDrag=10 against 0 for the harness. This packet is the
+		// client's "I am dragging a stack on the cursor" declaration; a host that never
+		// sees it has no reason to consider the cursor a legal slot. ContainerOpen is
+		// the other candidate (12 in the live session, 0 for the harness), but
+		// Interact(OpenInventory) does not produce one, so the drag flag is the
+		// mechanism the harness can actually exercise.
+		if err := s.requireJoined(cmd); err != nil {
+			return errResult(cmd, err)
+		}
+		state := uint8(packet.CursorItemDragStart)
+		if c.Count == 1 {
+			state = packet.CursorItemDragStop
+		}
+		if err := s.send(&packet.ServerboundCursorItemDrag{State: state}); err != nil {
+			return errResult(cmd, err)
+		}
+		name := "start"
+		if state == packet.CursorItemDragStop {
+			name = "stop"
+		}
+		return okResult(cmd, fmt.Sprintf("sent ServerboundCursorItemDrag(%s)", name))
+
+	case "gridput":
+		// Direct inventory -> crafting grid, no cursor. See gridPutRequest for why the
+		// cursor route is unusable from the harness.
+		if err := s.requireJoined(cmd); err != nil {
+			return errResult(cmd, err)
+		}
+		srcSlot := byte(0)
+		if c.Slot != nil {
+			srcSlot = byte(*c.Slot)
+		}
+		gridSlot := byte(botGridSlot)
+		if c.Dst != nil {
+			gridSlot = byte(*c.Dst)
+		}
+		useTake := c.Out == "take"
+		pk, reqID, err := s.gridPutRequest(srcSlot, byte(c.Count), gridSlot, useTake)
+		if err != nil {
+			return errResult(cmd, err)
+		}
+		if err := s.sendStackRequest(pk); err != nil {
+			return errResult(cmd, err)
+		}
+		verb := "Place"
+		if useTake {
+			verb = "Take"
+		}
+		return okResult(cmd, fmt.Sprintf("sent %s inventory[%d] -> crafting grid slot %d req=%d", verb, srcSlot, gridSlot, reqID))
+
+	case "gridtop":
+		// Step 2 of the grid fill: cursor -> crafting grid, which is the move the real
+		// client actually made (`Place(ctr=59 slot=0 -> ctr=13 slot=31)`).
+		if err := s.requireJoined(cmd); err != nil {
+			return errResult(cmd, err)
+		}
+		gridSlot := byte(botGridSlot)
+		if c.Slot != nil {
+			gridSlot = byte(*c.Slot)
+		}
+		pk, reqID, err := s.gridTopRequest(byte(c.Count), gridSlot)
+		if err != nil {
+			return errResult(cmd, err)
+		}
+		if err := s.sendStackRequest(pk); err != nil {
+			return errResult(cmd, err)
+		}
+		return okResult(cmd, fmt.Sprintf("sent Place cursor -> crafting grid slot %d req=%d", gridSlot, reqID))
+
 	case "raw":
 		// Byte-level bisect of a packet the adapter encodes wrong. Sent as
 		// packet.Unknown so nothing between here and the socket rewrites the
@@ -524,6 +984,9 @@ func (s *session) exec(c command) result {
 			return errResult(cmd, fmt.Errorf("hex: %w", err))
 		}
 		id := c.TraceID
+		if c.WireID != nil {
+			id = *c.WireID
+		}
 		if id == 0 {
 			id = 147 // ItemStackRequest
 		}
@@ -531,6 +994,40 @@ func (s *session) exec(c command) result {
 			return errResult(cmd, err)
 		}
 		return okResult(cmd, fmt.Sprintf("sent %d raw bytes as packet %d", len(payload), id))
+
+	case "formraw":
+		// Typed-packet form response through ConvertFromLatest. With no
+		// "response" (or "cancel") it sends a native UserClosed cancel;
+		// otherwise ResponseData is the response string verbatim. This is
+		// the path unaffected by the proto-1001 ID-collision panic that
+		// packet.Unknown raw sends hit.
+		if err := s.requireJoined(cmd); err != nil {
+			return errResult(cmd, err)
+		}
+		var formID uint32
+		if c.FormID == nil {
+			s.mu.Lock()
+			if !s.hasLastForm {
+				s.mu.Unlock()
+				return errResult(cmd, fmt.Errorf("formraw needs form_id or a received form"))
+			}
+			formID = s.lastFormID
+			s.mu.Unlock()
+		} else {
+			formID = *c.FormID
+		}
+		pk := &packet.ModalFormResponse{FormID: formID}
+		cancelled := false
+		if c.Response == "" || c.Response == "cancel" {
+			pk.CancelReason = protocol.Option(uint8(packet.ModalFormCancelReasonUserClosed))
+			cancelled = true
+		} else {
+			pk.ResponseData = protocol.Option([]byte(c.Response))
+		}
+		if err := s.send(pk); err != nil {
+			return errResult(cmd, err)
+		}
+		return okResult(cmd, fmt.Sprintf("formraw %d sent (response %q cancelled=%v)", formID, c.Response, cancelled))
 
 	case "trace":
 		// Raw payloads as gophertunnel wrote them, newest last. The only way to
@@ -559,7 +1056,11 @@ func (s *session) exec(c command) result {
 			if e.dst == remote && e.dst != "" {
 				dir = "out"
 			}
-			lines = append(lines, fmt.Sprintf("%s id=%d len=%d hex=%s", dir, e.id, e.length, e.hex))
+			hx := e.hex
+			if c.Full {
+				hx = fmt.Sprintf("%x", e.raw)
+			}
+			lines = append(lines, fmt.Sprintf("%s id=%d len=%d hex=%s", dir, e.id, e.length, hx))
 		}
 		s.mu.Unlock()
 		for i, j := 0, len(lines)-1; i < j; i, j = i+1, j-1 {
@@ -577,6 +1078,6 @@ func (s *session) exec(c command) result {
 		return result{OK: true, Cmd: cmd, Quit: true, Detail: "shutting down"}
 
 	default:
-		return errResult(cmd, fmt.Errorf("unknown command %q (join|wait|move|look|jump|sneak|sprint|chat|hotbar|form|recipes|creative|collect|craft|trace|assert|dump|quit)", c.Cmd))
+		return errResult(cmd, fmt.Errorf("unknown command %q (join|wait|move|look|jump|sneak|sprint|chat|hotbar|click|playeraction|useitem|entity|attack|entities|console|slot|form|recipes|creative|collect|craft|trace|assert|dump|quit)", c.Cmd))
 	}
 }

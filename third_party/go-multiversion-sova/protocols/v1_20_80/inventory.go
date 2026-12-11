@@ -81,9 +81,9 @@ func marshalUseItemTransactionData(io *wireIO, data *protocol.UseItemTransaction
 	io.Vec3(&data.Position)
 	io.Vec3(&data.ClickedPosition)
 	io.Varuint32(&data.BlockRuntimeID)
-	if io.reading {
-		data.ClientCooldownState = 0
-	}
+	io.Uint32(&data.TriggerType)
+	io.Uint8(&data.ClientPrediction)
+	io.Uint8(&data.ClientCooldownState)
 }
 
 func marshalInventoryAction(io *wireIO, action *protocol.InventoryAction) {
@@ -126,9 +126,9 @@ func marshalPlayerInventoryAction(io *wireIO, data *protocol.UseItemTransactionD
 	io.Vec3(&data.Position)
 	io.Vec3(&data.ClickedPosition)
 	io.Varuint32(&data.BlockRuntimeID)
-	if io.reading {
-		data.ClientCooldownState = 0
-	}
+	io.Uint32(&data.TriggerType)
+	io.Uint8(&data.ClientPrediction)
+	io.Uint8(&data.ClientCooldownState)
 }
 
 func marshalLegacyPlayerInventoryAction(io protocol.IO, action *protocol.InventoryAction) {

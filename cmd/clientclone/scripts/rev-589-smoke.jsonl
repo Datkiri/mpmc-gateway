@@ -1,0 +1,12 @@
+// Reverse smoke: BDS 1.20.0.01 (protocol 589) -> relay (-host-legacy-auth) -> client 2225.
+// Purpose: verify the newly installed 589 codec end-to-end; 649/671 reverse already passed.
+{"cmd":"wait","ms":12000}
+{"cmd":"assert","metric":"spawned","op":"==","value":true}
+{"cmd":"assert","metric":"packet_LevelChunk","op":">","value":0}
+{"cmd":"assert","metric":"packet_SubChunk","op":">","value":0}
+{"cmd":"assert","metric":"decode_errors","op":"==","value":0}
+{"cmd":"assert","metric":"items_unknown","op":"==","value":0}
+{"cmd":"chat","message":"rev 589 smoke"}
+{"cmd":"wait","ms":800}
+{"cmd":"dump"}
+{"cmd":"quit"}

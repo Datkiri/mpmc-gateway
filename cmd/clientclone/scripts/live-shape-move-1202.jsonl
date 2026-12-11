@@ -1,0 +1,16 @@
+// 2026-12-02: reproduce the LIVE client's exact move shape, including its SOURCE slot.
+//
+// The only inventory move a 1.21.0.03 host is measured to accept is the live client's
+//     Place(n=64 ctr=28 slot=8 -> ctr=29 slot=27)   -> status=0
+// Every harness variant (src slot 0, count 1..64, Take or Place, nested or standalone)
+// answers 50 FailedToValidateDstSlot. The remaining difference is the SOURCE slot, and
+// `/item replace entity` can put the stack exactly where the live client had it.
+{"cmd":"wait","ms":12000}
+{"cmd":"assert","metric":"spawned","op":"==","value":true}
+{"cmd":"command","message":"/item replace entity @s hotbar.8 with oak_log 64"}
+{"cmd":"wait","ms":1500}
+{"cmd":"dump"}
+{"cmd":"invmove","slot":8,"dst":27,"count":64}
+{"cmd":"wait","ms":2000}
+{"cmd":"dump"}
+{"cmd":"quit"}

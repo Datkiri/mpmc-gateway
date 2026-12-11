@@ -1,0 +1,18 @@
+// 2026-12-02: fill the 2x2 crafting grid with a TAKE instead of a PLACE.
+//
+// `Place(inv slot 0 -> ctr=13 slot=31)` answered 50 FailedToValidateDstSlot twice.
+// BDS validates Take and Place through different paths, and every move the live client
+// makes OUT of a container is a Take, so this probe sends the same transfer as a Take.
+// Only ONE request is sent per run: the previous run died right after the second
+// rejected move, so a rejection is not safe to spam.
+{"cmd":"wait","ms":12000}
+{"cmd":"assert","metric":"spawned","op":"==","value":true}
+{"cmd":"command","message":"/gamemode creative @s"}
+{"cmd":"wait","ms":600}
+{"cmd":"command","message":"/give @s oak_log 32"}
+{"cmd":"wait","ms":1500}
+{"cmd":"recipes","item":"oak_planks"}
+{"cmd":"gridput","slot":0,"count":16,"dst":31,"out":"take"}
+{"cmd":"wait","ms":2500}
+{"cmd":"dump"}
+{"cmd":"quit"}

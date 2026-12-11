@@ -1,0 +1,11 @@
+// Direct-to-BDS 685 isolation, second pass: proper CommandRequest for /give,
+// then a CraftRecipe body. Reads the host's PacketViolationWarning detail when
+// it rejects the stack request.
+{"cmd":"wait","ms":2500}
+{"cmd":"command","message":"/give @s oak_log 8"}
+{"cmd":"wait","ms":1500}
+{"cmd":"dump"}
+{"cmd":"craft","recipe":745,"mode":"craft"}
+{"cmd":"wait","ms":2000}
+{"cmd":"dump"}
+{"cmd":"quit"}

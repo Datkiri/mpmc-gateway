@@ -1,0 +1,154 @@
+// 2026-12-04 — FULL LIVE interaction matrix: 671 client -> relay -> BDS 1.26.60 (2225),
+// inline-console-bridge edition with live-session block staging.
+//
+// Provisioning is INLINE via team-lead's clientclone `console` command, which
+// drives the BDS stdin console bridge. It replaces both the non-existent `!cmd`
+// chat bridge and the out-of-band send.ps1 injection. The bridge
+// (/path/to/bridge.ps1) must already be running with
+// server.properties transport=raknet.
+//
+// CONSOLE CONTRACT:
+//   - Literal quoted clientclone -name, NOT @s. Bot name is exactly `BridgeMat`.
+//   - STAGING IS RELATIVE via `execute at @p run ...`: absolute coords are
+//     BANNED. bds-bridge proved `execute at @p run setblock ~ ~1 ~ crafting_table`
+//     reaches the 671 client (UPDATE_BLOCK pos=(38,68,34)); stale absolute coords
+//     were the real cause of the "no UpdateBlock for (x,y,z)" click failures,
+//     not the console bridge. Relative staging survives world regeneration and
+//     the +3/run spawn drift. NO dimension token in any console command.
+//   - Every console command in this script runs before the final dump, while
+//     the client session is live (ghost sessions cannot resolve @p).
+//   - Because staging coords are computed by BDS, the following `click` uses
+//     `clickname` (resolves the newest non-air UpdateBlock by block-name hint)
+//     instead of hardcoded bx/by/bz.
+//   - Console-origin commands emit NO player CommandOutput -> provisioning is
+//     asserted via give_seen / inventory_stacks / packet_InventoryContent.
+//     packet_CommandOutput is asserted ONLY for the player-origin `/list`.
+//   - `getblock` is not a valid BDS 1.26.60.6 command; do not add it.
+//   - The client MUST be launched with -console-bridge pointing at send.ps1;
+//     otherwise every `console` line answers "console needs -console-bridge".
+//
+// NEVER emit a standalone PlayerAction(action=0, StartBreak): BDS 1.26.60
+// answers that with an empty-reason disconnect (measured 2026-12-04). Block
+// interaction uses the `click` primitive instead.
+//
+// Relay: -listen 127.0.0.1:19166 -host-raknet 127.0.0.1:19172 -client-proto 671,685 -host-proto 2225 -audit -dumpc2h 30
+// Client: -addr 127.0.0.1:19166 -proto 671 -auto -name BridgeMat -console-bridge "/path/to/send.ps1" -script <this file>
+
+// ===== 0. SPAWN + POSITION READBACK =====
+{"cmd":"wait","ms":3500}
+{"cmd":"assert","metric":"spawned","op":"==","value":true}
+// Evidence trail: spawn position + entity runtime IDs. Staging is relative so
+// no coord adjustment is needed even if spawn drifted again.
+{"cmd":"dump"}
+
+// ===== 1. CONSOLE PROVISIONING #1 (immediately after spawn) =====
+{"cmd":"console","message":"give \"BridgeMat\" oak_log 64"}
+{"cmd":"wait","ms":1500}
+{"cmd":"assert","metric":"give_seen","op":">","value":0}
+{"cmd":"assert","metric":"inventory_stacks","op":">","value":0}
+{"cmd":"assert","metric":"packet_InventoryContent","op":">","value":0}
+
+// ===== 2. CHAT =====
+{"cmd":"chat","message":"forward 671 full matrix via console bridge"}
+{"cmd":"wait","ms":700}
+{"cmd":"assert","metric":"packet_Text","op":">","value":0}
+
+// ===== 3. SLASH COMMAND (player origin — the CommandOutput path) =====
+{"cmd":"command","message":"/list"}
+{"cmd":"wait","ms":1200}
+{"cmd":"assert","metric":"packet_CommandOutput","op":">","value":0}
+
+// ===== 4. PLAYER ACTIONS: JUMP + DROP =====
+// action=8 Jump, action=4 DropItem. Only action=0 (StartBreak) is forbidden.
+{"cmd":"jump"}
+{"cmd":"wait","ms":500}
+{"cmd":"playeraction","action":4}
+{"cmd":"wait","ms":500}
+
+// ===== 5. USE ITEM: CLICK AIR + ATTACK =====
+// UseItemTransactionData ActionType 1 = ClickAir, 3 = UseAsAttack. The attack
+// has no target field (the host resolves it by raycast), so no entity ID here.
+{"cmd":"useitem","action_type":1}
+{"cmd":"wait","ms":500}
+{"cmd":"useitem","action_type":3}
+{"cmd":"wait","ms":500}
+
+// ===== 6. ENTITY INTERACT (open-inventory primitive) =====
+// Interact ActionType 6 = OpenInventory; no target runtime ID required.
+// Section 12 exercises a targeted NPCOpen via entity_name.
+{"cmd":"entity","action":6}
+{"cmd":"wait","ms":700}
+
+// ===== 7. REAL 3x3 CRAFTING TABLE =====
+// Relative SIDE staging at feet level: `~2 ~ ~` (2 blocks +X) with explicit
+// `replace`. `~ ~1 ~` was unreliable (BDS "The block couldn't be placed" —
+// likely player collision / already occupied) in the qa12b/qa15 runs.
+// clickname resolves the newest non-air UpdateBlock (hint "crafting_table"),
+// so no absolute bx/by/bz is needed and spawn drift cannot break staging.
+{"cmd":"console","message":"execute at @p run setblock ~2 ~ ~ crafting_table replace"}
+{"cmd":"wait","ms":1500}
+{"cmd":"clickname","block":"crafting_table","face":1}
+{"cmd":"wait","ms":1500}
+{"cmd":"assert","metric":"window_id","op":">","value":0}
+{"cmd":"gridput","slot":0,"count":32,"dst":32,"out":"take"}
+{"cmd":"wait","ms":1500}
+{"cmd":"craft","item":"oak_planks","mode":"craft","count":1,"consume":1,"total":4,"out":"take","grid":32}
+{"cmd":"wait","ms":2000}
+{"cmd":"assert","metric":"craft_responses","op":">","value":0}
+
+// ===== 8. 3x3 CRAFT FROM COLLECTED ITEMS =====
+{"cmd":"console","message":"give \"BridgeMat\" oak_log 64"}
+{"cmd":"wait","ms":1500}
+{"cmd":"assert","metric":"give_seen","op":">","value":1}
+{"cmd":"collect","count":1}
+{"cmd":"wait","ms":1200}
+{"cmd":"gridput","slot":0,"count":4,"dst":33,"out":"take"}
+{"cmd":"wait","ms":1200}
+{"cmd":"craft","item":"oak_planks","mode":"craft","count":1,"consume":1,"total":4,"out":"take","grid":33}
+{"cmd":"wait","ms":2000}
+{"cmd":"assert","metric":"craft_responses","op":">","value":1}
+
+// ===== 9. GENERIC SLOT OPS =====
+{"cmd":"slot","src":29,"srcslot":0,"dst":29,"dstslot":5,"count":1,"op":"take"}
+{"cmd":"wait","ms":1000}
+
+// ===== 10. HOTBAR =====
+{"cmd":"hotbar","slot":1}
+{"cmd":"wait","ms":700}
+{"cmd":"assert","metric":"sent_MobEquipment","op":">","value":0}
+
+// ===== 11. FURNACE SMELT =====
+// Furnace staged at feet level, 3 blocks +X (~3 ~ ~) with explicit `replace`,
+// so its click is unambiguous and it cannot collide with the player or table.
+// clickname picks the newest UpdateBlock matching the "furnace" hint.
+// Container IDs: ingredient must be 25 (ContainerFurnaceIngredient), NOT 2
+// (ContainerAnvilResultPreview) — see protocol/container.go.
+{"cmd":"console","message":"execute at @p run setblock ~3 ~ ~ furnace replace"}
+{"cmd":"wait","ms":1500}
+{"cmd":"clickname","block":"furnace","face":1}
+{"cmd":"wait","ms":1500}
+{"cmd":"console","message":"give \"BridgeMat\" oak_log 8"}
+{"cmd":"wait","ms":1200}
+{"cmd":"assert","metric":"give_seen","op":">","value":2}
+{"cmd":"slot","src":29,"srcslot":0,"dst":25,"dstslot":0,"count":4,"op":"take"}
+{"cmd":"wait","ms":1000}
+{"cmd":"slot","src":29,"srcslot":1,"dst":25,"dstslot":1,"count":4,"op":"take"}
+{"cmd":"wait","ms":2500}
+
+// ===== 12. VILLAGER TRADE =====
+// Relative summon 2 blocks ahead in +Z at feet level (~ ~ ~2); no absolute
+// coords, no dimension token.
+{"cmd":"console","message":"execute at @p run summon villager ~ ~ ~2"}
+{"cmd":"wait","ms":1800}
+// Evidence trail: list AddActor/AddPlayer runtime IDs, then target the newest
+// villager by type-name substring (resolved from the packets seen this session).
+{"cmd":"entities"}
+{"cmd":"entity","action":5,"entity_name":"villager"}
+{"cmd":"wait","ms":1200}
+
+// ===== 13. HEALTH / TELEMETRY =====
+{"cmd":"assert","metric":"decode_errors","op":"==","value":0}
+{"cmd":"assert","metric":"send_errors","op":"==","value":0}
+{"cmd":"assert","metric":"violations","op":"==","value":0}
+{"cmd":"dump"}
+{"cmd":"quit"}

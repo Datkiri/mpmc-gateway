@@ -1,0 +1,9 @@
+// Dec 6 2026 — geometry A/B: block below eye level so face=1 (top) is visible.
+{"cmd":"wait","ms":4000}
+{"cmd":"assert","metric":"spawned","op":"==","value":true}
+{"cmd":"console","message":"execute at \"Lab36\" run setblock ~ ~-1 ~1 crafting_table"}
+{"cmd":"wait","ms":3000}
+{"cmd":"clickname","block":"crafting_table"}
+{"cmd":"wait","ms":500}
+{"cmd":"dump"}
+{"cmd":"quit"}

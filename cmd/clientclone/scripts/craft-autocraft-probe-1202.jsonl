@@ -1,0 +1,21 @@
+// 2026-12-02: does AutoCraftRecipe work AT ALL at 685?
+//
+// The relay's rewrite turns a multi-craft into AutoCraftRecipe(id, TimesCrafted=N,
+// Ingredients) because that is the only 685 craft action that carries a count.
+// The first bot run produced `AutoCraft(id=745 n=16 ings=0)` and the host answered
+// status=7, so the open question is whether the missing ingredient list is the cause
+// or whether AutoCraftRecipe is simply not accepted by this host.
+//
+// Step 1 uses n=1, which the relay does NOT rewrite, so it measures the raw body.
+// Step 2 raises the count with the harness-built ingredient list.
+{"cmd":"wait","ms":3500}
+{"cmd":"assert","metric":"spawned","op":"==","value":true}
+{"cmd":"recipes","item":"oak_planks"}
+{"cmd":"command","message":"/give @s oak_log 64"}
+{"cmd":"wait","ms":2000}
+{"cmd":"craft","item":"oak_planks","mode":"auto1","count":1}
+{"cmd":"wait","ms":2000}
+{"cmd":"craft","item":"oak_planks","mode":"auto1","count":16}
+{"cmd":"wait","ms":2000}
+{"cmd":"dump"}
+{"cmd":"quit"}

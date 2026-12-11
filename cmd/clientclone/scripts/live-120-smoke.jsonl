@@ -1,0 +1,11 @@
+// Smoke cho 1.20.x — dùng cho cả 2 chiều. Chỉ join/spawn + chat + jump.
+// Không dùng slash command (packet 77 có lỗi đã biết ở chiều ngược).
+{"cmd":"wait","ms":12000}
+{"cmd":"assert","metric":"spawned","op":"==","value":true}
+{"cmd":"assert","metric":"packet_LevelChunk","op":">","value":0}
+{"cmd":"assert","metric":"packet_SubChunk","op":">","value":0}
+{"cmd":"chat","message":"120 smoke"}
+{"cmd":"wait","ms":800}
+{"cmd":"assert","metric":"packet_Text","op":">","value":0}
+{"cmd":"playeraction","action":8}
+{"cmd":"wait","ms":600}

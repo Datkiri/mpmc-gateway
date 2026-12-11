@@ -202,6 +202,24 @@ func (p Protocol) convertGameplayToLatest(pk packet.Packet, conn *minecraft.Conn
 			return nil
 		}
 		return []packet.Packet{mapped}
+	case *packet.CreativeContent:
+		// marshalCreativeContent decodes entries through legacy.Item(), which does
+		// NOT translate runtime IDs — target-protocol IDs reached the client raw.
+		// Mirror the v1_21_0 ToLatest fix: map every stack to the native table.
+		if items == nil {
+			return []packet.Packet{pk}
+		}
+		cloned := *current
+		cloned.Items = make([]protocol.CreativeItem, 0, len(current.Items))
+		for _, item := range current.Items {
+			mapped, ok := mapItemStack(item.Item, items, p.runtime.blocks, toNative)
+			if !ok {
+				continue
+			}
+			item.Item = mapped
+			cloned.Items = append(cloned.Items, item)
+		}
+		return []packet.Packet{&cloned}
 	case *packet.PlayerAuthInput:
 		mapped, ok := mapPlayerAuthInput(current, items, p.runtime.blocks, toNative)
 		if !ok {

@@ -1,0 +1,17 @@
+// 2026-12-02: can the harness make a 1.21.0.03 host open a container for it?
+//
+// Why it matters: every move whose DESTINATION is the cursor (ctr=59) or the crafting
+// input (ctr=13) answers status=50 FailedToValidateDstSlot for the harness, while the
+// live client's identical moves answered 0 — and the live session had received
+// ContainerOpen packets. The hypothesis is that both containers only exist while a
+// screen is open, so the harness has to open one first.
+{"cmd":"wait","ms":12000}
+{"cmd":"assert","metric":"spawned","op":"==","value":true}
+{"cmd":"command","message":"/gamemode creative @s"}
+{"cmd":"wait","ms":600}
+{"cmd":"command","message":"/give @s oak_log 16"}
+{"cmd":"wait","ms":1200}
+{"cmd":"openinv"}
+{"cmd":"wait","ms":2000}
+{"cmd":"dump"}
+{"cmd":"quit"}

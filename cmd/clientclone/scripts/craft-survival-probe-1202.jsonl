@@ -1,0 +1,27 @@
+// 2026-12-02: recipe-book (AutoCraftRecipe) viability at 685, in survival.
+//
+// Run order matters:
+//   1. `/gamemode survival` — a creative player may not take the recipe-book path
+//      at all, and every earlier probe ran in whatever mode /give implies.
+//   2. `control` with a destination slot DIFFERENT from the source — the first
+//      control took from inventory slot 0 into hotbar slot 0, i.e. onto itself,
+//      and the host answered status=48, which is not a verdict on the envelope.
+//   3. `auto1` n=1 — AutoCraftRecipe alone, unrewritten. The smallest possible
+//      recipe-book craft.
+//   4. `auto1` n=16 — same body with a count, which is what the relay's multi-craft
+//      rewrite has to produce.
+{"cmd":"wait","ms":3500}
+{"cmd":"assert","metric":"spawned","op":"==","value":true}
+{"cmd":"command","message":"/gamemode survival"}
+{"cmd":"wait","ms":800}
+{"cmd":"recipes","item":"oak_planks"}
+{"cmd":"command","message":"/give @s oak_log 16"}
+{"cmd":"wait","ms":2000}
+{"cmd":"craft","item":"oak_planks","mode":"control"}
+{"cmd":"wait","ms":1500}
+{"cmd":"craft","item":"oak_planks","mode":"auto1","count":1}
+{"cmd":"wait","ms":2000}
+{"cmd":"craft","item":"oak_planks","mode":"auto1","count":16}
+{"cmd":"wait","ms":2500}
+{"cmd":"dump"}
+{"cmd":"quit"}

@@ -2,6 +2,8 @@ package v1_21_0
 
 import (
 	"fmt"
+	"os"
+	"strconv"
 
 	"github.com/shawtymarco/go-multiversion/internal/packetio"
 
@@ -26,6 +28,47 @@ type takeOutContainerAction placeInContainerAction
 func (a *takeOutContainerAction) Marshal(io protocol.IO) {
 	(*placeInContainerAction)(a).Marshal(io)
 }
+
+// craftPadBytes writes XV685_CRAFT_PAD bytes after a craft action body, the first of them
+// carrying the real craft count.
+//
+// ★ THIS IS A MEASUREMENT KNOB, NOT A FIX. Measured 2026-12-02 with a 1.21.0 host:
+//
+//	CraftCreative, body = Varuint32 (1 byte)        → status=7, SESSION ALIVE
+//	CraftCreative, body + 4 empty filter strings    → session KILLED
+//	CraftRecipe,   body = Varuint32 (1 byte)        → session KILLED
+//
+// The first two lines prove the host validates the PlayerAuthInput length EXACTLY: the
+// 1-byte craft body parses (a semantic rejection, 7), and four surplus bytes are fatal.
+// The third line therefore says the CraftRecipe body is the WRONG LENGTH — one byte short
+// is the only candidate, because CraftCreative's body is correct at one byte and the two
+// actions differ by exactly the trailing count byte that 686+ writes.
+//
+// The previous "685 has no NumberOfCrafts" conclusion was reached with the oracle "no
+// PacketViolationWarning arrived", which this same file documents as a false negative
+// (BDS drops the player silently). Set XV685_CRAFT_PAD=1 to test the 686 layout.
+func craftPadBytes(io *wireIO, count uint8) {
+	if craftPad <= 0 || io.reading {
+		return
+	}
+	io.Uint8(&count)
+	var zero uint8
+	for i := 1; i < craftPad; i++ {
+		io.Uint8(&zero)
+	}
+}
+
+// craftPad is XV685_CRAFT_PAD, resolved once.
+var craftPad = func() int {
+	v, _ := strconv.Atoi(os.Getenv("XV685_CRAFT_PAD"))
+	if v < 0 {
+		v = 0
+	}
+	if v > 8 {
+		v = 8
+	}
+	return v
+}()
 
 // marshalItemStackRequest writes one request in the protocol-685 layout.
 //
@@ -315,6 +358,13 @@ func marshalStackRequestActionBody(io *wireIO, value protocol.StackRequestAction
 			// The current struct always has the field; 685 has no way to
 			// express any value but "once".
 			action.NumberOfCrafts = 1
+		} else {
+			n := action.NumberOfCrafts
+			if n == 0 {
+				n = 1
+			}
+			craftPadBytes(io, n)
+			action.NumberOfCrafts = n
 		}
 	case *protocol.AutoCraftRecipeStackRequestAction:
 		// 685 writes recipe id, ONE count byte (named TimesCrafted there), then
@@ -354,7 +404,23 @@ func marshalStackRequestActionBody(io *wireIO, value protocol.StackRequestAction
 		io.String(&action.Pattern)
 		io.Uint8(&action.TimesCrafted)
 	case *protocol.CraftResultsDeprecatedStackRequestAction:
-		protocol.FuncSlice(io.directional(), &action.ResultItems, io.StackRequestItem)
+		// ★ A 685 result item is a FULL ItemStack, not a modern StackRequestItem.
+		//
+		// This used to call `io.StackRequestItem`, the interface method on the 2225
+		// Reader/Writer, whose layout is
+		//   variant Varuint32 + legacyVariant Uint8 + [String + Varint32 metadata]
+		//   + Int16 count + Varuint32 blockRuntimeID + user data
+		// while 685 writes
+		//   Varint32 networkID + Uint16 count + Varuint32 metadata
+		//   + Varint32 blockRuntimeID + user data
+		// The two disagree on almost every field, and the host enforces the exact
+		// PlayerAuthInput length: measured 2026-12-02, a 4-action craft carrying one
+		// result item killed the session with `BinaryStream read() incomplete` on
+		// packet 144, while CraftRecipe alone was answered status 7 and the session
+		// survived. marshalStackRequestItem already writes the 685 form.
+		protocol.FuncSlice(io.directional(), &action.ResultItems, func(item *protocol.StackRequestItem) {
+			marshalStackRequestItem(io, item)
+		})
 		io.Uint8(&action.TimesCrafted)
 	default:
 		io.UnknownEnumOption(fmt.Sprintf("%T", value), "stack request action type")

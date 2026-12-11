@@ -1,0 +1,70 @@
+// 2026-12-03 — LIVE interaction matrix WITHOUT craft.
+// Craft is a known non-deterministic host-drop on 1.21.0 (see 2026-12-02 memory),
+// so it is excluded here to keep the session alive through every other interaction.
+{"cmd":"wait","ms":3500}
+{"cmd":"assert","metric":"spawned","op":"==","value":true}
+
+// 1. chat
+{"cmd":"chat","message":"nocraft matrix"}
+{"cmd":"wait","ms":700}
+{"cmd":"assert","metric":"packet_Text","op":">","value":0}
+
+// 2. slash command
+{"cmd":"command","message":"/give @s oak_log 64"}
+{"cmd":"wait","ms":1500}
+{"cmd":"assert","metric":"give_seen","op":">","value":0}
+
+// 3. player action: jump, break block, drop item
+{"cmd":"playeraction","action":8}
+{"cmd":"wait","ms":400}
+{"cmd":"playeraction","action":0,"bx":-26,"by":95,"bz":50}
+{"cmd":"wait","ms":400}
+{"cmd":"playeraction","action":4,"bx":-26,"by":95,"bz":50}
+{"cmd":"wait","ms":600}
+
+// 4. use item: click air, use-as-attack on an entity
+{"cmd":"useitem","action_type":1}
+{"cmd":"wait","ms":400}
+{"cmd":"useitem","action_type":3,"entity":1}
+{"cmd":"wait","ms":600}
+
+// 5. entity interact: mouse-over + open inventory
+{"cmd":"entity","action":4,"entity":1}
+{"cmd":"wait","ms":500}
+{"cmd":"entity","action":6}
+{"cmd":"wait","ms":700}
+
+// 6. generic slot op (inventory -> inventory)
+{"cmd":"slot","src":29,"srcslot":0,"dst":29,"dstslot":5,"count":1,"op":"take"}
+{"cmd":"wait","ms":1000}
+
+// 7. hotbar swap
+{"cmd":"hotbar","slot":1}
+{"cmd":"wait","ms":700}
+{"cmd":"assert","metric":"sent_MobEquipment","op":">","value":0}
+
+// 8. block right-click
+{"cmd":"click","face":1}
+{"cmd":"wait","ms":1200}
+
+// 9. furnace: place + open + fuel/input via slot
+{"cmd":"command","message":"/setblock ~ ~1 ~ furnace"}
+{"cmd":"wait","ms":1200}
+{"cmd":"click","face":1}
+{"cmd":"wait","ms":1200}
+{"cmd":"slot","src":29,"srcslot":0,"dst":2,"dstslot":0,"count":4,"op":"take"}
+{"cmd":"wait","ms":1000}
+{"cmd":"slot","src":29,"srcslot":1,"dst":2,"dstslot":1,"count":4,"op":"take"}
+{"cmd":"wait","ms":2000}
+
+// 10. villager trade: summon + interact
+{"cmd":"command","message":"/summon villager ~ ~1 ~"}
+{"cmd":"wait","ms":1500}
+{"cmd":"entity","action":2,"entity":2}
+{"cmd":"wait","ms":1200}
+
+{"cmd":"assert","metric":"decode_errors","op":"==","value":0}
+{"cmd":"assert","metric":"send_errors","op":"==","value":0}
+{"cmd":"assert","metric":"violations","op":"==","value":0}
+{"cmd":"dump"}
+{"cmd":"quit"}

@@ -1,0 +1,8 @@
+// live craft probe with console-side give
+{"cmd":"wait","ms":4000}
+{"cmd":"assert","metric":"spawned","op":"==","value":true}
+{"cmd":"recipes","item":"oak_planks"}
+{"cmd":"dump"}
+{"cmd":"wait","ms":3000}
+{"cmd":"dump"}
+{"cmd":"quit"}

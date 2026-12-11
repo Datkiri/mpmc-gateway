@@ -1,0 +1,17 @@
+// 2026-12-02: is the harness's 50 caused by CREATIVE mode?
+//
+// Every harness stack request whose destination is an inventory slot answers 50
+// FailedToValidateDstSlot, while the live client's identical Place answered 0 in the
+// same relay. The one systematic difference left is the game mode: the harness runs
+// `/gamemode creative` before every probe, and BDS has a separate creative item path
+// (ItemStackResponseStatusPlayerNotInCreativeMode exists, so the mode is inspected).
+// This run stays in the default survival mode and only /gives the logs.
+{"cmd":"wait","ms":12000}
+{"cmd":"assert","metric":"spawned","op":"==","value":true}
+{"cmd":"command","message":"/give @s oak_log 32"}
+{"cmd":"wait","ms":1500}
+{"cmd":"dump"}
+{"cmd":"invmove","slot":0,"dst":27,"count":64}
+{"cmd":"wait","ms":2000}
+{"cmd":"dump"}
+{"cmd":"quit"}

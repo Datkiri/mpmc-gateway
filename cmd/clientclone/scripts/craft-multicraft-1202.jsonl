@@ -1,0 +1,19 @@
+// 2026-12-02: end-to-end test of the relay's multi-craft rewrite.
+//
+// The bot sends the SAME action list the real 1.26.60 client sent when the player
+// shift-clicked the crafting output:
+//     CraftRecipe(nid, NumberOfCrafts=16) + Consume(1, grid slot 0) + Create(0)
+// At 685 CraftRecipe has no NumberOfCrafts field, so the relay must re-express the
+// request as AutoCraftRecipe(nid, TimesCrafted=16) — the only 685 craft action that
+// can carry a count. The relay log line to look for is
+//     "multi-craft rewritten as AutoCraftRecipe for the 685 host"
+// and the verdict is the host's ItemStackResponse status (0 = accepted).
+{"cmd":"wait","ms":3500}
+{"cmd":"assert","metric":"spawned","op":"==","value":true}
+{"cmd":"recipes","item":"oak_planks"}
+{"cmd":"command","message":"/give @s oak_log 16"}
+{"cmd":"wait","ms":2000}
+{"cmd":"craft","item":"oak_planks","mode":"craft","count":16}
+{"cmd":"wait","ms":3000}
+{"cmd":"dump"}
+{"cmd":"quit"}

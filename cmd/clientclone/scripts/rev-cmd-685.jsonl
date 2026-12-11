@@ -1,0 +1,10 @@
+// 2026-12-03 — minimal probe: one CommandRequest in the reverse direction.
+//
+// The reverse join works, but every `/command` from a 1.21.0 client makes the 1.26.60 host
+// answer PACKET_VIOLATION 77 "Command exceeds maximum size of 512 characters". One command
+// and nothing else, so the dumpc2h hex can only be this packet.
+{"cmd":"wait","ms":9000}
+{"cmd":"assert","metric":"spawned","op":"==","value":true}
+{"cmd":"command","message":"/say probe"}
+{"cmd":"wait","ms":2500}
+{"cmd":"quit"}

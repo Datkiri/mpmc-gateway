@@ -7,6 +7,14 @@ import (
 	"sync"
 
 	"github.com/df-mc/worldupgrader/itemupgrader"
+	v589 "github.com/shawtymarco/go-multiversion/data/v589"
+	v594 "github.com/shawtymarco/go-multiversion/data/v594"
+	v618 "github.com/shawtymarco/go-multiversion/data/v618"
+	v622 "github.com/shawtymarco/go-multiversion/data/v622"
+	v630 "github.com/shawtymarco/go-multiversion/data/v630"
+	v649 "github.com/shawtymarco/go-multiversion/data/v649"
+	v662 "github.com/shawtymarco/go-multiversion/data/v662"
+	v671 "github.com/shawtymarco/go-multiversion/data/v671"
 	v685 "github.com/shawtymarco/go-multiversion/data/v685"
 	v712 "github.com/shawtymarco/go-multiversion/data/v712"
 	v729 "github.com/shawtymarco/go-multiversion/data/v729"
@@ -98,6 +106,29 @@ func nativeEntries(src map[string]v1001.ItemEntry) []protocol.ItemEntry {
 func historicalTargetItems(id int32) (target map[string]mapping.TargetItem, err error) {
 	target = map[string]mapping.TargetItem{}
 	switch id {
+	case 589, 594, 618, 622, 630, 649, 662, 671:
+		var src map[string]int32
+		switch id {
+		case 589:
+			src, err = v589.Items()
+		case 594:
+			src, err = v594.Items()
+		case 618:
+			src, err = v618.Items()
+		case 622:
+			src, err = v622.Items()
+		case 630:
+			src, err = v630.Items()
+		case 649:
+			src, err = v649.Items()
+		case 662:
+			src, err = v662.Items()
+		default:
+			src, err = v671.Items()
+		}
+		for name, runtimeID := range src {
+			target[name] = mapping.TargetItem{RuntimeID: runtimeID}
+		}
 	case 685, 712, 729:
 		var src map[string]int32
 		switch id {
@@ -203,13 +234,15 @@ func historicalItemMapper(id int32, native []protocol.ItemEntry, target map[stri
 		if name == "minecraft:reeds" {
 			name = "minecraft:sugar_cane"
 		}
-		if (id == 685 || id == 712 || id == 729 || id == 748 || id == 766 || id == 776 || id == 786 || id == 800 || id == 818 || id == 827 || id == 859) && name == "minecraft:chain" {
+		if (id == 589 || id == 594 || id == 618 || id == 622 || id == 630 || id == 649 || id == 662 || id == 671 ||
+			id == 685 || id == 712 || id == 729 || id == 748 || id == 766 || id == 776 || id == 786 || id == 800 ||
+			id == 818 || id == 827 || id == 859) && name == "minecraft:chain" {
 			name = "minecraft:iron_chain"
 		}
 		return name
 	}
 	switch id {
-	case 685, 712, 729, 748, 766, 776, 786, 800, 818, 859, 898, 924, 944:
+	case 589, 594, 618, 622, 630, 649, 662, 671, 685, 712, 729, 748, 766, 776, 786, 800, 818, 859, 898, 924, 944:
 		return mapping.NewItemMapperAllowingTargetOnly(native, target, resolve)
 	default:
 		return mapping.NewItemMapperWithResolver(native, target, resolve)
@@ -273,7 +306,7 @@ func loadItems() {
 		return
 	}
 	itemCatalog.items[2193] = entries2193
-	for _, id := range []int32{685, 712, 729, 748, 766, 776, 786, 800, 818, 827, 844, 859, 898, 924, 944, 975} {
+	for _, id := range []int32{589, 594, 618, 622, 630, 649, 662, 671, 685, 712, 729, 748, 766, 776, 786, 800, 818, 827, 844, 859, 898, 924, 944, 975} {
 		target, err := historicalTargetItems(id)
 		if err != nil {
 			itemCatalog.err = fmt.Errorf("protocol%d item snapshot: %w", id, err)

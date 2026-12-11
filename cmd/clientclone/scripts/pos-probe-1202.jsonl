@@ -1,0 +1,9 @@
+// 2026-12-02: read the spawn position in FreshWorld so a crafting table can be placed at
+// an absolute coordinate and clicked. Two-pass because `click` takes absolute block
+// coordinates while the script is written before the bot exists.
+{"cmd":"wait","ms":12000}
+{"cmd":"assert","metric":"spawned","op":"==","value":true}
+{"cmd":"command","message":"/tp @s 0 100 0"}
+{"cmd":"wait","ms":2000}
+{"cmd":"dump"}
+{"cmd":"quit"}

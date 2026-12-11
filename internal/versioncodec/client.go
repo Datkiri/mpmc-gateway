@@ -10,16 +10,16 @@ import (
 )
 
 // Client preserves wire IDs and recovers the embedded item table discarded by
-// the pinned 685/712/729/748/766 readers. Construct one wrapper per client
-// connection.
+// the pinned 1.20/685-era readers. Construct one wrapper per client connection.
 //
-// Those five protocols all read StartGame's embedded item table into a local
-// variable and drop it on the wire, leaving GameData.Items with only the small
-// component-based ItemRegistry table (85-86 entries). The byte layout up to the
-// items field is identical in every one, so LegacyStartGameItems recovers it.
+// These protocols read StartGame's embedded item table into a local variable
+// and drop it on the wire, leaving GameData.Items with only the small
+// component-based ItemRegistry table (or none at all on a vanilla host). The
+// 685-era layouts share LegacyStartGameItems; the 1.20 family needs the
+// layout-aware LegacyStartGameItems120 reader.
 func Client(base minecraft.Protocol) minecraft.Protocol {
 	switch base.ID() {
-	case 685, 712, 729, 748, 766:
+	case 589, 594, 618, 622, 630, 649, 662, 671, 685, 712, 729, 748, 766:
 		return &legacyClient{Protocol: base}
 	default:
 		return base
@@ -86,7 +86,13 @@ func (pk *legacyStartGame) Marshal(r protocol.IO) {
 	if pk.owner.capture == nil {
 		return
 	}
-	items, err := LegacyStartGameItems(pk.owner.capture.captured.Bytes())
+	var items []protocol.ItemEntry
+	var err error
+	if id := pk.owner.Protocol.ID(); id >= 589 && id <= 671 {
+		items, err = LegacyStartGameItems120(pk.owner.capture.captured.Bytes(), id)
+	} else {
+		items, err = LegacyStartGameItems(pk.owner.capture.captured.Bytes())
+	}
 	if err != nil {
 		panic(err)
 	}

@@ -1,0 +1,14 @@
+// Header-vs-body isolation at 685, direct to BDS.
+// 1) /give oak logs through CommandRequest (proves item delivery)
+// 2) control: Take action  -> the host accepts this shape at 685 (status 0)
+// 3) craft:   CraftRecipe  -> expect a status, or a PacketViolationWarning
+{"cmd":"wait","ms":2500}
+{"cmd":"command","message":"/give @s oak_log 8"}
+{"cmd":"wait","ms":1500}
+{"cmd":"dump"}
+{"cmd":"craft","recipe":745,"mode":"control"}
+{"cmd":"wait","ms":1500}
+{"cmd":"craft","recipe":745,"mode":"craft"}
+{"cmd":"wait","ms":1500}
+{"cmd":"dump"}
+{"cmd":"quit"}

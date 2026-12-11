@@ -9,6 +9,14 @@ import (
 	"fmt"
 	"sync"
 
+	v589 "github.com/shawtymarco/go-multiversion/data/v589"
+	v594 "github.com/shawtymarco/go-multiversion/data/v594"
+	v618 "github.com/shawtymarco/go-multiversion/data/v618"
+	v622 "github.com/shawtymarco/go-multiversion/data/v622"
+	v630 "github.com/shawtymarco/go-multiversion/data/v630"
+	v649 "github.com/shawtymarco/go-multiversion/data/v649"
+	v662 "github.com/shawtymarco/go-multiversion/data/v662"
+	v671 "github.com/shawtymarco/go-multiversion/data/v671"
 	v685 "github.com/shawtymarco/go-multiversion/data/v685"
 	v712 "github.com/shawtymarco/go-multiversion/data/v712"
 	v729 "github.com/shawtymarco/go-multiversion/data/v729"
@@ -54,6 +62,28 @@ func (r *registry) RuntimeIDToState(id uint32) (string, map[string]any, bool) {
 		return "", nil, false
 	}
 	s := r.states[id]
+	return s.Name, s.Properties, true
+}
+
+// HashToState resolves a hashed wire block ID to its block identifier and
+// properties. When StartGame sets UseBlockNetworkIDHashes, UpdateBlock carries
+// a state hash rather than a dense palette index, so RuntimeIDToState cannot
+// name it. The pinned snapshot builds byHash from the same StateHash function
+// the wire IDs use, which makes this the faithful inverse lookup.
+func HashToState(protocolID int32, hash uint32) (string, map[string]any, bool) {
+	catalog.Do(initCatalog)
+	if catalog.err != nil {
+		return "", nil, false
+	}
+	r := catalog.registries[protocolID]
+	if r == nil {
+		return "", nil, false
+	}
+	i, ok := r.byHash[hash]
+	if !ok {
+		return "", nil, false
+	}
+	s := r.states[i]
 	return s.Name, s.Properties, true
 }
 
@@ -142,6 +172,54 @@ func loadRegistry2225() (*registry, error) {
 // historical ordering used by each registry-aware codec.
 func historicalStates(id int32) (states []mapping.BlockState, err error) {
 	switch id {
+	case 589:
+		var src []v589.BlockState
+		src, err = v589.BlockStates()
+		for _, s := range src {
+			states = append(states, mapping.BlockState{Name: s.Name, Properties: s.Properties, Version: s.Version})
+		}
+	case 594:
+		var src []v594.BlockState
+		src, err = v594.BlockStates()
+		for _, s := range src {
+			states = append(states, mapping.BlockState{Name: s.Name, Properties: s.Properties, Version: s.Version})
+		}
+	case 618:
+		var src []v618.BlockState
+		src, err = v618.BlockStates()
+		for _, s := range src {
+			states = append(states, mapping.BlockState{Name: s.Name, Properties: s.Properties, Version: s.Version})
+		}
+	case 622:
+		var src []v622.BlockState
+		src, err = v622.BlockStates()
+		for _, s := range src {
+			states = append(states, mapping.BlockState{Name: s.Name, Properties: s.Properties, Version: s.Version})
+		}
+	case 630:
+		var src []v630.BlockState
+		src, err = v630.BlockStates()
+		for _, s := range src {
+			states = append(states, mapping.BlockState{Name: s.Name, Properties: s.Properties, Version: s.Version})
+		}
+	case 649:
+		var src []v649.BlockState
+		src, err = v649.BlockStates()
+		for _, s := range src {
+			states = append(states, mapping.BlockState{Name: s.Name, Properties: s.Properties, Version: s.Version})
+		}
+	case 662:
+		var src []v662.BlockState
+		src, err = v662.BlockStates()
+		for _, s := range src {
+			states = append(states, mapping.BlockState{Name: s.Name, Properties: s.Properties, Version: s.Version})
+		}
+	case 671:
+		var src []v671.BlockState
+		src, err = v671.BlockStates()
+		for _, s := range src {
+			states = append(states, mapping.BlockState{Name: s.Name, Properties: s.Properties, Version: s.Version})
+		}
 	case 685:
 		var src []v685.BlockState
 		src, err = v685.BlockStates()
@@ -303,7 +381,7 @@ func initCatalog() {
 		catalog.mappers[id] = m
 	}
 	catalog.mappers[2169] = catalog.mappers[2168]
-	for _, id := range []int32{685, 712, 729, 748, 766, 776, 786, 800, 818, 827, 844, 859, 898, 924, 944, 975} {
+	for _, id := range []int32{589, 594, 618, 622, 630, 649, 662, 671, 685, 712, 729, 748, 766, 776, 786, 800, 818, 827, 844, 859, 898, 924, 944, 975} {
 		states, err := historicalStates(id)
 		if err != nil {
 			catalog.err = fmt.Errorf("palette%d: %w", id, err)

@@ -1,0 +1,12 @@
+// 2026-12-02: isolate the AutoCraftRecipe body from its trailer.
+// `auto`  = AutoCraft + Consume(grid slot 0) + Create(results slot 0)  -> measured status=7
+// `auto1` = AutoCraft alone, which is what a recipe-book shift-click sends.
+{"cmd":"wait","ms":3500}
+{"cmd":"assert","metric":"spawned","op":"==","value":true}
+{"cmd":"recipes","item":"oak_planks"}
+{"cmd":"command","message":"/give @s oak_log 8"}
+{"cmd":"wait","ms":2000}
+{"cmd":"craft","item":"oak_planks","mode":"auto1"}
+{"cmd":"wait","ms":2500}
+{"cmd":"dump"}
+{"cmd":"quit"}

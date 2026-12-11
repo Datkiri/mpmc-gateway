@@ -36,6 +36,14 @@ const (
 	inputPeriod = 50 * time.Millisecond  // 20 Hz, one PlayerAuthInput per tick
 	chunkPeriod = 100 * time.Millisecond // batched SubChunkRequest flushes
 	readSlice   = 200 * time.Millisecond
+
+	// Local jump arc. The host is authoritative for s.pos, so take-off is
+	// simulated only in the Y of the outgoing input/attack packets. 7 m/s up
+	// against 28 m/s^2 gravity lands in ~10 ticks; 14 is a safety bound.
+	jumpInitialVy   = 7.0
+	jumpGravity     = 28.0
+	jumpTickSeconds = 0.05
+	jumpMaxTicks    = 14
 )
 
 // errorCounter captures gophertunnel's internal decode errors. ReadPacket()
@@ -73,6 +81,37 @@ func (h *errorCounter) snapshot() (uint64, string) {
 
 type chunkKey struct {
 	x, z, dim int32
+}
+
+// blockRef is one block the host announced in an UpdateBlock: its position and the
+// runtime ID that must be echoed in a UseItemTransactionData to interact with it.
+type blockRef struct {
+	pos       protocol.BlockPos
+	runtimeID uint32
+	valid     bool
+}
+
+// blockTable remembers the runtime ID of every block the host announced. A single
+// "last block" is not enough: a /setblock emits UpdateBlock for the target AND for its
+// neighbours (light/neighbour updates), so the last one seen is usually the ground under
+// the placed block, not the block itself.
+type blockTable map[protocol.BlockPos]uint32
+
+// updateBlockEvent keeps the arrival order (and the superseding history) that
+// blockTable cannot: clickname resolves a block by its identifier from the
+// newest matching UpdateBlock, not by the highest Y in an unordered map.
+type updateBlockEvent struct {
+	pos protocol.BlockPos
+	id  uint32
+}
+
+// entitySeen records one AddActor/AddPlayer the host announced. Scripts resolve
+// a target by type-name substring through `entity_name` instead of hardcoding a
+// runtime ID that is only valid for the current session.
+type entitySeen struct {
+	kind      string
+	runtimeID uint64
+	pos       mgl32.Vec3
 }
 
 // packetTraceEntry records one raw packet header seen by gophertunnel's
@@ -127,6 +166,11 @@ type session struct {
 	subLimit int32
 	onGround bool
 	tick     uint64
+	// Local jump arc: only offsets the Y of outgoing packets; s.pos stays
+	// exactly where MovePlayer/CorrectPlayerMovePrediction put it.
+	jumpOffset    float32
+	jumpVy        float32
+	jumpTicksLeft int
 	// Command-driven input state.
 	wantJump    bool
 	sneaking    bool
@@ -144,6 +188,28 @@ type session struct {
 	// smithing table / villager trade screen. The relay translates this to the
 	// 685 layout in marshalPlayerInventoryAction.
 	pendingItemInteraction *protocol.UseItemTransactionData
+	// pendingPlayerAction is a PlayerAction waiting to ride inside the next
+	// PlayerAuthInput tick. At 2225 a player action is carried as a
+	// PlayerBlockAction behind InputFlagPerformBlockActions, not as a standalone
+	// packet; sending it standalone is the pattern that kills the 685 host.
+	pendingPlayerAction *packet.PlayerAction
+	// blocks remembers the runtime ID of every block the host announced with
+	// UpdateBlock, keyed by position. A click that names runtime ID 0 is ignored by the
+	// host, so this is what makes "place a crafting table and open it" reachable.
+	blocks blockTable
+	// blockEvents is the ordered UpdateBlock history used by clickname. Bounded
+	// so a long session cannot grow it without limit.
+	blockEvents []updateBlockEvent
+	// containerOpens counts ContainerOpen packets, so a click that reuses a
+	// stale window cannot be mistaken for a successful opening.
+	containerOpens uint64
+	// entities remembers every AddActor/AddPlayer the host announced, newest
+	// last, so an entity_name lookup picks the most recent matching runtime ID.
+	entities []entitySeen
+	// windowID/containerType are the screen the host opened for us, if any. Both are
+	// reported by ContainerOpen and are the precondition for cursor/grid stack requests.
+	windowID      byte
+	containerType byte
 	// Counters.
 	packets        map[string]uint64
 	packetsTotal   uint64
@@ -153,6 +219,8 @@ type session struct {
 	sendErrors     uint64
 	latencyEcho    uint64
 	forms          uint64
+	lastFormID     uint32
+	hasLastForm    bool
 	chunkRequests  uint64
 	authInput      uint64
 	chunkQ         []chunkKey
@@ -266,7 +334,7 @@ func (s *session) join(addr string, direct bool, protoOverride int32, nameOverri
 
 	dialCtx, dialCancel := context.WithTimeout(s.ctx, s.cfg.spawnTimeout)
 	defer dialCancel()
-	profile := clientData(s.name)
+	profile := clientDataFor(s.name, s.cfg.inputMode)
 	profile.GameVersion = s.cfg.gameVersion
 	if profile.GameVersion == "" {
 		profile.GameVersion = codec.Ver()
@@ -277,10 +345,13 @@ func (s *session) join(addr string, direct bool, protoOverride int32, nameOverri
 	// (measured 2026-11-25).
 	identity := uuid.New()
 	s.identity = identity
+	// Generate deterministic XUID for offline mode. BDS 1.26.60 requires non-empty XUID
+	// to allow container interactions (ContainerOpen, etc.).
+	xuid := deterministicXUID(s.name)
 	d := minecraft.Dialer{
 		Protocol:                   codec,
 		ClientData:                 profile,
-		IdentityData:               login.IdentityData{DisplayName: s.name, Identity: identity.String()},
+		IdentityData:               login.IdentityData{DisplayName: s.name, Identity: identity.String(), XUID: xuid},
 		EnableLegacyAuth:           s.cfg.legacyAuth,
 		DisconnectOnUnknownPackets: false,
 		ErrorLog:                   slog.New(s.errCounter),
@@ -529,6 +600,14 @@ func (s *session) send(pk packet.Packet) error {
 // handle implements the post-spawn reactions of a real client.
 func (s *session) handle(pk packet.Packet) {
 	switch p := pk.(type) {
+	case *packet.AddActor:
+		s.mu.Lock()
+		s.entities = append(s.entities, entitySeen{kind: p.EntityType, runtimeID: p.EntityRuntimeID, pos: p.Position})
+		s.mu.Unlock()
+	case *packet.AddPlayer:
+		s.mu.Lock()
+		s.entities = append(s.entities, entitySeen{kind: "player:" + p.Username, runtimeID: p.EntityRuntimeID, pos: p.Position})
+		s.mu.Unlock()
 	case *packet.NetworkStackLatency:
 		if p.NeedsResponse {
 			if s.send(&packet.NetworkStackLatency{Timestamp: p.Timestamp}) == nil {
@@ -538,16 +617,37 @@ func (s *session) handle(pk packet.Packet) {
 			}
 		}
 	case *packet.ModalFormRequest:
-		if s.send(&packet.ModalFormResponse{
-			FormID:       p.FormID,
-			ResponseData: protocol.Option([]byte("null")),
-		}) == nil {
-			s.mu.Lock()
-			s.forms++
-			s.mu.Unlock()
+		if s.cfg.verbose {
+			fmt.Fprintf(os.Stderr, "FORM_REQUEST id=%d json=%s\n", p.FormID, string(p.FormData))
+		}
+		s.mu.Lock()
+		s.forms++
+		s.lastFormID = p.FormID
+		s.hasLastForm = true
+		s.mu.Unlock()
+		if s.cfg.formAuto {
+			_ = s.send(&packet.ModalFormResponse{
+				FormID:       p.FormID,
+				ResponseData: protocol.Option([]byte("null")),
+			})
 		}
 	case *packet.LevelChunk:
-		if limit, ok := p.SubChunkLimit.Value(); ok && p.SubChunkCount == 0 {
+		// Request mode is signalled differently per protocol, and the 685 codec keeps the
+		// wire form instead of normalising it: `marshalLevelChunk` in
+		// go-multiversion-sova/protocols/v1_21_0 folds SubChunkLimit into SubChunkCount as
+		// 0xFFFFFFFE (has a limit) / 0xFFFFFFFF (no limit) and leaves that sentinel in
+		// SubChunkCount after reading. A 2225 chunk leaves it at 0.
+		//
+		// The old gate here required exactly 0, so a 1.21.0 client behind the relay queued
+		// NO chunk at all: measured 2026-12-03 in the reverse direction (1.21.0 client ->
+		// 1.26.60 host) as LevelChunk=67, SubChunkRequest=0, SubChunk=0, i.e. an empty
+		// world that still spawned and still passed every other assertion.
+		//
+		// Do NOT "fix" this inside the codec: cmd/xvrelay/main.go keys its
+		// normaliseSubChunkLimit() off the same sentinel to correct the host's off-by-one
+		// sub-chunk limit, and normalising in the shared codec would silently disable the
+		// terrain fix for the 1.26.60-client direction.
+		if limit, ok := p.SubChunkLimit.Value(); ok && (p.SubChunkCount == 0 || p.SubChunkCount >= 0xFFFFFFFE) {
 			s.mu.Lock()
 			s.subLimit = limit
 			key := chunkKey{p.Position.X(), p.Position.Z(), p.Dimension}
@@ -600,6 +700,70 @@ func (s *session) handle(pk packet.Packet) {
 		s.captureInventorySlot(p)
 	case *packet.ItemStackResponse:
 		s.captureStackResponse(p)
+	case *packet.ContainerOpen:
+		// The screen the host opened for us. This is the precondition for every stack
+		// request whose destination is the cursor or a crafting grid: without an open
+		// container those containers do not exist server-side and the host answers
+		// 50 FailedToValidateDstSlot.
+		s.mu.Lock()
+		s.windowID = p.WindowID
+		s.containerType = p.ContainerType
+		s.containerOpens++
+		s.mu.Unlock()
+		fmt.Printf("CONTAINER_OPEN window=%d type=%d pos=(%d,%d,%d) entity=%d\n",
+			p.WindowID, p.ContainerType,
+			p.ContainerPosition.X(), p.ContainerPosition.Y(), p.ContainerPosition.Z(),
+			p.ContainerEntityUniqueID)
+	case *packet.ContainerClose:
+		// The host closed the screen. openWorkbench retries on this, so the field has to
+		// go back to 0 or a stale window id would make a later attempt look successful.
+		s.mu.Lock()
+		s.windowID = 0
+		s.containerType = 0
+		s.mu.Unlock()
+		fmt.Printf("CONTAINER_CLOSE window=%d server=%v\n", p.WindowID, p.ServerSide)
+	case *packet.UpdateBlock:
+		// ★ The block runtime ID a `/setblock` produced. It is the only way the harness
+		// can learn the ID of a block it just placed, and a UseItemTransactionData whose
+		// BlockRuntimeID is 0 (air) makes the host ignore the click — which is exactly
+		// why every attempt to open a crafting table looked like "the host never opens
+		// a container".
+		s.mu.Lock()
+		if s.blocks == nil {
+			s.blocks = make(blockTable, 64)
+		}
+		s.blocks[p.Position] = p.NewBlockRuntimeID
+		s.blockEvents = append(s.blockEvents, updateBlockEvent{pos: p.Position, id: p.NewBlockRuntimeID})
+		if len(s.blockEvents) > 4096 {
+			s.blockEvents = append([]updateBlockEvent(nil), s.blockEvents[len(s.blockEvents)-2048:]...)
+		}
+		s.mu.Unlock()
+		fmt.Printf("UPDATE_BLOCK pos=(%d,%d,%d) id=%d\n",
+			p.Position.X(), p.Position.Y(), p.Position.Z(), p.NewBlockRuntimeID)
+	case *packet.UpdateSubChunkBlocks:
+		// BDS 1.26 sends /setblock changes in this batched form, not UpdateBlock.
+		// Feed the same block table/clickname history so a real runtime ID can be
+		// echoed by click/useitem; a click naming 0 is silently ignored.
+		s.mu.Lock()
+		if s.blocks == nil {
+			s.blocks = make(blockTable, 64)
+		}
+		for _, group := range [][]protocol.BlockChangeEntry{p.Blocks, p.Extra} {
+			for _, e := range group {
+				if e.BlockRuntimeID == 0 {
+					continue
+				}
+				pos := e.BlockPos
+				s.blocks[pos] = e.BlockRuntimeID
+				s.blockEvents = append(s.blockEvents, updateBlockEvent{pos: pos, id: e.BlockRuntimeID})
+				fmt.Printf("UPDATE_SUBCHUNK_BLOCK pos=(%d,%d,%d) id=%d\n",
+					pos.X(), pos.Y(), pos.Z(), e.BlockRuntimeID)
+			}
+		}
+		if len(s.blockEvents) > 4096 {
+			s.blockEvents = append([]updateBlockEvent(nil), s.blockEvents[len(s.blockEvents)-2048:]...)
+		}
+		s.mu.Unlock()
 	case *packet.PacketViolationWarning:
 		// The host uses this to tell us it could not parse a packet we sent.
 		// It is the only signal that names the offending packet ID before the
@@ -671,6 +835,49 @@ func (s *session) handle(pk packet.Packet) {
 	}
 }
 
+// advanceJumpArc integrates the local jump arc by one input tick. The caller
+// must hold s.mu. It returns (firstTick, airborne): firstTick is true only on
+// the take-off tick, so InputFlagStartJumping is not repeated while airborne.
+//
+// ★ NO s.onGround GATE: live 2026-12-05 (qa-matrix, binary 10751a9, BDS
+// 1.26.60) both attacks reported `on_ground=false jump_offset=0.000` — the
+// host never reports OnGround=true to this client, so gating on it silently
+// prevented every arc and no airborne state ever reached the host. Anchor to
+// the current host s.pos.Y instead and let the arc add its own offset.
+func (s *session) advanceJumpArc(wantJump bool) (firstTick, airborne bool) {
+	if wantJump && s.jumpTicksLeft == 0 {
+		s.jumpOffset = 0
+		s.jumpVy = jumpInitialVy
+		s.jumpTicksLeft = jumpMaxTicks
+		firstTick = true
+	}
+	if s.jumpTicksLeft == 0 {
+		return false, false
+	}
+	// Semi-implicit Euler: velocity first, then position, so the landing tick
+	// is clamped instead of briefly going below the host-reported ground.
+	s.jumpVy -= jumpGravity * jumpTickSeconds
+	s.jumpOffset += s.jumpVy * jumpTickSeconds
+	s.jumpTicksLeft--
+	if s.jumpOffset <= 0 || s.jumpTicksLeft == 0 {
+		s.jumpOffset, s.jumpVy, s.jumpTicksLeft = 0, 0, 0
+		return firstTick, false
+	}
+	return firstTick, true
+}
+
+// currentInputPosition returns the position the most recent PlayerAuthInput
+// advertised, including the active jump arc's Y offset. It does not advance
+// the arc, so buildAttack echoes exactly the same airborne position as the
+// tick that carries the attack.
+func (s *session) currentInputPosition() mgl32.Vec3 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	pos := s.pos
+	pos[1] += s.jumpOffset
+	return pos
+}
+
 // inputPacket builds one PlayerAuthInput tick.
 //
 // ★ InputFlagClientAckServerData IS SET on every tick, because a real client sets it on
@@ -694,9 +901,15 @@ func (s *session) handle(pk packet.Packet) {
 func (s *session) inputPacket() *packet.PlayerAuthInput {
 	s.mu.Lock()
 	s.tick++
-	pitch, yaw, pos, tick := s.pitch, s.yaw, s.pos, s.tick
+	pitch, yaw := s.pitch, s.yaw
 	jump, sneak, sprint := s.wantJump, s.sneaking, s.sprinting
 	s.wantJump = false
+	firstJumpTick, airborne := s.advanceJumpArc(jump)
+	// Only the outgoing packet carries the arc: s.pos remains the host's
+	// authoritative position so the next correction can still override it.
+	pos := s.pos
+	pos[1] += s.jumpOffset
+	tick := s.tick
 	// Take any queued stack request so it rides this tick, exactly as a modern
 	// client does.
 	queued := s.pendingStackReq
@@ -705,14 +918,20 @@ func (s *session) inputPacket() *packet.PlayerAuthInput {
 	s.pendingItemInteraction = nil
 	s.mu.Unlock()
 
+	// -input-mode A/B: mouse uses the desktop crosshair model; touch is the
+	// historical default and must stay byte-for-byte unchanged.
+	inputMode, interactionModel := uint32(packet.InputModeTouch), int32(packet.InteractionModelTouch)
+	if s.cfg.inputMode == "mouse" {
+		inputMode, interactionModel = packet.InputModeMouse, packet.InteractionModelCrosshair
+	}
 	pk := &packet.PlayerAuthInput{
 		Pitch:            pitch,
 		Yaw:              yaw,
 		HeadYaw:          yaw,
 		Position:         pos,
 		PlayMode:         packet.PlayModeNormal,
-		InputMode:        packet.InputModeTouch,
-		InteractionModel: packet.InteractionModelTouch,
+		InputMode:        inputMode,
+		InteractionModel: interactionModel,
 		InteractPitch:    pitch,
 		InteractYaw:      yaw,
 		Tick:             tick,
@@ -721,16 +940,29 @@ func (s *session) inputPacket() *packet.PlayerAuthInput {
 	if !s.cfg.noAck {
 		pk.InputData.Set(packet.InputFlagClientAckServerData)
 	}
+	// ★ Jump/ground flags belong on the BASE flags, not only inside the
+	// -input-flags branch: that switch defaults false, so leaving them there
+	// meant wantJump was consumed and discarded, and BDS saw a grounded player
+	// on every tick (no Animate(CriticalHit)). One source of truth here; the
+	// bisect branch below only adds sneaking/sprinting.
+	if !airborne {
+		pk.InputData.Set(packet.InputFlagVerticalCollision)
+	} else {
+		pk.InputData.Unset(packet.InputFlagVerticalCollision)
+	}
+	if firstJumpTick {
+		pk.InputData.Set(packet.InputFlagStartJumping)
+	}
 	cy, sy := math.Cos(float64(yaw)), math.Sin(float64(yaw))
 	cp, sp := math.Cos(float64(pitch)), math.Sin(float64(pitch))
 	pk.CameraOrientation = mgl32.Vec3{float32(-sy * cp), float32(-sp), float32(cy * cp)}
 
 	if s.cfg.inputFlags {
-		f := protocol.NewInputFlags(packet.InputFlagCount)
-		f.Set(packet.InputFlagVerticalCollision)
-		if jump {
-			f.Set(packet.InputFlagStartJumping)
-		}
+		// Extend the BASE set rather than replacing it: the ack and the
+		// jump/ground flags were set above, and rebuilding from scratch here
+		// would drop them again whenever -input-flags is enabled. This branch
+		// only adds sneaking/sprinting.
+		f := pk.InputData
 		if sneak {
 			f.Set(packet.InputFlagSneaking)
 			f.Set(packet.InputFlagPersistSneak)
@@ -893,6 +1125,8 @@ func (s *session) snapshot() map[string]any {
 	m := map[string]any{
 		"joined":             s.joined,
 		"spawned":            s.spawned,
+		"window_id":          s.windowID,
+		"container_type":     s.containerType,
 		"spawn_ms":           s.spawnMS,
 		"alive_ms":           time.Since(s.start).Milliseconds(),
 		"proto":              s.proto,

@@ -1,0 +1,26 @@
+// 2026-12-02: calibrate the harness's inventory slot mapping.
+//
+// Every craft probe depends on the (container, slot, stackNetworkID) triple matching
+// the host's own view. The probes kept answering 48 ("invalid destination") and 49
+// ("failed to validate source"), which are statements about the TRIPLE, not about
+// crafting — so before any craft conclusion can be trusted, the mapping has to be
+// measured. One log is given and then moved out of each candidate source slot in
+// turn; the first status=0 pins the slot that /give actually filled.
+{"cmd":"wait","ms":3500}
+{"cmd":"assert","metric":"spawned","op":"==","value":true}
+{"cmd":"command","message":"/give @s oak_log 1"}
+{"cmd":"wait","ms":2000}
+{"cmd":"invmove","slot":0,"dst":20,"count":1}
+{"cmd":"wait","ms":900}
+{"cmd":"invmove","slot":1,"dst":21,"count":1}
+{"cmd":"wait","ms":900}
+{"cmd":"invmove","slot":2,"dst":22,"count":1}
+{"cmd":"wait","ms":900}
+{"cmd":"invmove","slot":3,"dst":23,"count":1}
+{"cmd":"wait","ms":900}
+{"cmd":"invmove","slot":9,"dst":24,"count":1}
+{"cmd":"wait","ms":900}
+{"cmd":"invmove","slot":36,"dst":25,"count":1}
+{"cmd":"wait","ms":900}
+{"cmd":"dump"}
+{"cmd":"quit"}

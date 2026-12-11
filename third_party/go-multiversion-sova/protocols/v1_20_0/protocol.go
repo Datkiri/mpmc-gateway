@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	// ID is the protocol ID of Minecraft 1.21.30-1.21.31.
+	// ID is the protocol ID of Minecraft 1.20.0-1.20.1.
 	ID int32 = 589
 	// Version is the Minecraft version of protocol 589.
 	Version = "1.20.0"

@@ -34,6 +34,14 @@ import (
 
 	"github.com/sandertv/gophertunnel/minecraft"
 	"github.com/sandertv/gophertunnel/minecraft/protocol"
+	v1_20_0 "github.com/shawtymarco/go-multiversion/protocols/v1_20_0"
+	v1_20_10 "github.com/shawtymarco/go-multiversion/protocols/v1_20_10"
+	v1_20_30 "github.com/shawtymarco/go-multiversion/protocols/v1_20_30"
+	v1_20_40 "github.com/shawtymarco/go-multiversion/protocols/v1_20_40"
+	v1_20_50 "github.com/shawtymarco/go-multiversion/protocols/v1_20_50"
+	v1_20_60 "github.com/shawtymarco/go-multiversion/protocols/v1_20_60"
+	v1_20_70 "github.com/shawtymarco/go-multiversion/protocols/v1_20_70"
+	v1_20_80 "github.com/shawtymarco/go-multiversion/protocols/v1_20_80"
 	v1_21_0 "github.com/shawtymarco/go-multiversion/protocols/v1_21_0"
 	v1_21_100 "github.com/shawtymarco/go-multiversion/protocols/v1_21_100"
 	v1_21_110 "github.com/shawtymarco/go-multiversion/protocols/v1_21_110"
@@ -71,9 +79,13 @@ type config struct {
 	noInput      bool
 	noSubchunk   bool
 	inputFlags   bool
-	noFail       bool
-	legacyAuth   bool // use the legacy offline JWT chain required by older BDS builds
-	itemLog      int  // max item log lines; 0 = none, <0 = unlimited
+	// inputMode is the A/B bisect switch for the client input model: "touch"
+	// (default) or "mouse". It must agree between login.ClientData and every
+	// PlayerAuthInput tick.
+	inputMode  string
+	noFail     bool
+	legacyAuth bool // use the legacy offline JWT chain required by older BDS builds
+	itemLog    int  // max item log lines; 0 = none, <0 = unlimited
 	// craftStandalone sends ItemStackRequest as its own packet instead of nesting it
 	// in PlayerAuthInput. Kept only as a bisect switch: a 1.26.60 client nests, and a
 	// 1.21.0 host kills the standalone form (measured 2026-11-26, RefProbe3/RefNest).
@@ -83,16 +95,51 @@ type config struct {
 	// Needed for servers that inject custom items, e.g. Geyser's custom blocks.
 	// Default off: BDS/relay runs keep the exact-table assertion unchanged.
 	liveItemRegistry bool
+	// consoleBridge is the absolute path to a BDS stdin-console sender script.
+	// When set, script lines `{"cmd":"console",...}`
+	// can stage items/blocks/entities with console permission while the client
+	// session is live — player-origin privileged commands are denied to an
+	// offline identity on BDS 1.26.60.
+	consoleBridge string
 	// noAck suppresses InputFlagClientAckServerData. A real client acks server
 	// data on essentially every tick; this harness did not, and that omission
 	// made every crafting measurement before 2026-11-26 unsound — see the note on
 	// inputPacket. Kept as a bisect switch so the old behaviour can be reproduced.
 	noAck bool
+	// formAuto controls the default reaction to ModalFormRequest. Keep it on
+	// for connectivity probes; turn it off with -auto-form=false to drive the
+	// form by script `form` commands (needed for paged-list/UI verification).
+	formAuto bool
+}
+
+// validInputMode is the single source of truth for the -input-mode A/B switch.
+func validInputMode(mode string) bool {
+	switch mode {
+	case "touch", "mouse":
+		return true
+	}
+	return false
 }
 
 func codecFor(id int32) (minecraft.Protocol, error) {
 	// Keep wire item IDs unchanged for the independent client census.
 	switch id {
+	case 589:
+		return v1_20_0.New(), nil
+	case 594:
+		return v1_20_10.New(), nil
+	case 618:
+		return v1_20_30.New(), nil
+	case 622:
+		return v1_20_40.New(), nil
+	case 630:
+		return v1_20_50.New(), nil
+	case 649:
+		return v1_20_60.New(), nil
+	case 662:
+		return v1_20_70.New(), nil
+	case 671:
+		return v1_20_80.New(), nil
 	case 685:
 		return v1_21_0.New(), nil
 	case 712:
@@ -136,7 +183,7 @@ func codecFor(id int32) (minecraft.Protocol, error) {
 	case 2225:
 		return minecraft.DefaultProtocol, nil
 	default:
-		return nil, fmt.Errorf("invalid -proto %d (valid: 685|712|729|776|748|766|786|800|818|827|844|859|898|924|944|975|1001|2168|2169|2193|2225)", id)
+		return nil, fmt.Errorf("invalid -proto %d (valid: 589|594|618|622|630|649|662|671|685|712|729|776|748|766|786|800|818|827|844|859|898|924|944|975|1001|2168|2169|2193|2225)", id)
 	}
 }
 
@@ -243,6 +290,8 @@ type report struct {
 	AuthInput         uint64            `json:"auth_input"`
 	Commands          int               `json:"commands"`
 	CommandFailures   int               `json:"command_failures"`
+	ScriptAsserts     int               `json:"script_asserts"`
+	AssertFailures    int               `json:"assert_failures"`
 	ItemsDecoded      uint64            `json:"items_decoded"`
 	ItemsVisible      uint64            `json:"items_visible"`
 	ItemsLost         uint64            `json:"items_lost"`
@@ -259,7 +308,7 @@ type report struct {
 	OK                bool              `json:"ok"`
 }
 
-func buildReport(s *session, cmdCount, cmdFailures int, quitReason string) report {
+func buildReport(s *session, cmdCount, cmdFailures, assertCount, assertFailures int, quitReason string) report {
 	snap := s.snapshot()
 	num := func(key string) uint64 {
 		switch v := snap[key].(type) {
@@ -303,6 +352,8 @@ func buildReport(s *session, cmdCount, cmdFailures int, quitReason string) repor
 		AuthInput:        num("auth_input"),
 		Commands:         cmdCount,
 		CommandFailures:  cmdFailures,
+		ScriptAsserts:    assertCount,
+		AssertFailures:   assertFailures,
 		QuitReason:       quitReason,
 		DisconnectReason: s.disconnectReason,
 		Error:            s.errorText,
@@ -400,7 +451,10 @@ func buildReport(s *session, cmdCount, cmdFailures int, quitReason string) repor
 		add("subchunk_replies", replies > 0,
 			fmt.Sprintf("sent %d SubChunkRequest, received %d SubChunk", num("chunk_requests"), replies))
 	}
-	add("command_failures", cmdFailures == 0, fmt.Sprintf("%d of %d commands failed", cmdFailures, cmdCount))
+	add("command_failures", cmdFailures == 0, fmt.Sprintf("%d of %d CommandRequest(s) failed", cmdFailures, cmdCount))
+	if assertCount > 0 {
+		add("script_asserts", assertFailures == 0, fmt.Sprintf("%d of %d script assertions failed", assertFailures, assertCount))
+	}
 	add("items_decoded", r.ItemsDecoded > 0,
 		fmt.Sprintf("%d item stacks decoded from the live wire", r.ItemsDecoded))
 	add("items_visible", r.ItemsVisible > 0,
@@ -450,28 +504,35 @@ func printReport(r report) {
 
 func run() int {
 	var (
-		addr         = flag.String("addr", "", "RakNet endpoint: relay listener, or BDS address when -direct is set")
-		direct       = flag.Bool("direct", false, "treat -addr as a direct BDS (transport=raknet), not a relay listener")
-		proto        = flag.Int("proto", 2193, "client protocol (729|776|748|766|786|800|818|827|844|859|898|924|944|975|1001|2168|2169|2193|2225)")
-		gameVersion  = flag.String("game-version", "", "exact ClientData.GameVersion (default: selected codec version)")
-		name         = flag.String("name", "ClientClone", "display name (<= 16 chars, no leading digit)")
-		script       = flag.String("script", "", "file containing one JSON command per line (default: stdin)")
-		jsonPath     = flag.String("json", "", "write the final JSON report to this path")
-		duration     = flag.Duration("duration", 0, "auto quit after this long (0 = wait for quit/EOF)")
-		spawnTimeout = flag.Duration("spawn-timeout", 20*time.Second, "timeout for dial + DoSpawn")
-		auto         = flag.Bool("auto", false, "join immediately at startup using -addr/-direct")
-		verbose      = flag.Bool("v", false, "verbose command/packet logging to stderr")
-		noInput      = flag.Bool("no-input", false, "disable the 20 Hz PlayerAuthInput loop (bisect)")
-		noSubchunk   = flag.Bool("no-subchunk", false, "disable SubChunkRequest (bisect)")
-		inputFlags   = flag.Bool("input-flags", false, "set jump/sneak/sprint flags in PlayerAuthInput (bisect)")
-		noFail       = flag.Bool("nofail", false, "always exit 0 even when assertions fail (bisect)")
-		legacyAuth   = flag.Bool("legacy-auth", false, "use the legacy offline JWT chain required by older BDS builds (1.21.x / early 1.26.x)")
-		itemLog      = flag.Int("item-log", 24, "max ITEM_VISIBLE/ITEM_LOST/ITEM_UNKNOWN_ID log lines (0 = off, <0 = all)")
-		liveItems    = flag.Bool("live-item-registry", false, "resolve item IDs against the server's declared GameData (for Geyser/custom-item servers); item_registry then requires the pinned table to be a subset")
-		standalone   = flag.Bool("craft-standalone", false, "send ItemStackRequest as its own packet instead of nesting it in PlayerAuthInput (bisect; a 1.21.0 host kills the standalone form)")
-	noAck        = flag.Bool("no-ack", false, "do NOT set InputFlagClientAckServerData in PlayerAuthInput (bisect; this reproduces the pre-2026-11-26 behaviour, where every craft measurement was confounded)")
+		addr          = flag.String("addr", "", "RakNet endpoint: relay listener, or BDS address when -direct is set")
+		direct        = flag.Bool("direct", false, "treat -addr as a direct BDS (transport=raknet), not a relay listener")
+		proto         = flag.Int("proto", 2193, "client protocol (589|594|618|622|630|649|662|671|685|712|729|776|748|766|786|800|818|827|844|859|898|924|944|975|1001|2168|2169|2193|2225)")
+		gameVersion   = flag.String("game-version", "", "exact ClientData.GameVersion (default: selected codec version)")
+		name          = flag.String("name", "ClientClone", "display name (<= 16 chars, no leading digit)")
+		script        = flag.String("script", "", "file containing one JSON command per line (default: stdin)")
+		jsonPath      = flag.String("json", "", "write the final JSON report to this path")
+		duration      = flag.Duration("duration", 0, "auto quit after this long (0 = wait for quit/EOF)")
+		spawnTimeout  = flag.Duration("spawn-timeout", 20*time.Second, "timeout for dial + DoSpawn")
+		auto          = flag.Bool("auto", false, "join immediately at startup using -addr/-direct")
+		verbose       = flag.Bool("v", false, "verbose command/packet logging to stderr")
+		noInput       = flag.Bool("no-input", false, "disable the 20 Hz PlayerAuthInput loop (bisect)")
+		noSubchunk    = flag.Bool("no-subchunk", false, "disable SubChunkRequest (bisect)")
+		inputFlags    = flag.Bool("input-flags", false, "set jump/sneak/sprint flags in PlayerAuthInput (bisect)")
+		inputMode     = flag.String("input-mode", "touch", "client input model: touch|mouse (bisect; also sets the login device flags)")
+		noFail        = flag.Bool("nofail", false, "always exit 0 even when assertions fail (bisect)")
+		legacyAuth    = flag.Bool("legacy-auth", false, "use the legacy offline JWT chain required by older BDS builds (1.21.x / early 1.26.x)")
+		itemLog       = flag.Int("item-log", 24, "max ITEM_VISIBLE/ITEM_LOST/ITEM_UNKNOWN_ID log lines (0 = off, <0 = all)")
+		liveItems     = flag.Bool("live-item-registry", false, "resolve item IDs against the server's declared GameData (for Geyser/custom-item servers); item_registry then requires the pinned table to be a subset")
+		consoleBridge = flag.String("console-bridge", "", "absolute path to a BDS stdin-console sender script (e.g. /path/to/send.ps1); enables script `console` commands")
+		standalone    = flag.Bool("craft-standalone", false, "send ItemStackRequest as its own packet instead of nesting it in PlayerAuthInput (bisect; a 1.21.0 host kills the standalone form)")
+		noAck         = flag.Bool("no-ack", false, "do NOT set InputFlagClientAckServerData in PlayerAuthInput (bisect; this reproduces the pre-2026-11-26 behaviour, where every craft measurement was confounded)")
+	formAuto      = flag.Bool("auto-form", true, "automatically answer every ModalFormRequest with null (set false to drive forms with script 'form' commands)")
 	)
 	flag.Parse()
+	if !validInputMode(*inputMode) {
+		fmt.Fprintf(os.Stderr, "clientclone: -input-mode must be touch or mouse, got %q\n", *inputMode)
+		return 1
+	}
 
 	cfg := config{
 		addr:             *addr,
@@ -488,12 +549,15 @@ func run() int {
 		noInput:          *noInput,
 		noSubchunk:       *noSubchunk,
 		inputFlags:       *inputFlags,
+		inputMode:        *inputMode,
 		noFail:           *noFail,
 		legacyAuth:       *legacyAuth,
 		itemLog:          *itemLog,
 		liveItemRegistry: *liveItems,
+		consoleBridge:    *consoleBridge,
 		craftStandalone:  *standalone,
 		noAck:            *noAck,
+		formAuto:         *formAuto,
 	}
 	if cfg.spawnTimeout <= 0 || cfg.duration < 0 {
 		fmt.Fprintln(os.Stderr, "clientclone: -spawn-timeout must be > 0 and -duration >= 0")
@@ -517,11 +581,22 @@ func run() int {
 		}
 	}
 
-	cmdCount, cmdFailures := 0, 0
+	// Only protocol `command` results count as commands; `assert` results are
+	// tracked separately. Counting every script line (wait/chat/playeraction/...)
+	// used to report bogus "N of M commands failed" when a script ended early.
+	cmdCount, cmdFailures, assertCount, assertFailures := 0, 0, 0, 0
 	tally := func(res result) {
-		cmdCount++
-		if !res.OK {
-			cmdFailures++
+		switch strings.ToLower(strings.TrimSpace(res.Cmd)) {
+		case "command":
+			cmdCount++
+			if !res.OK {
+				cmdFailures++
+			}
+		case "assert":
+			assertCount++
+			if !res.OK {
+				assertFailures++
+			}
 		}
 	}
 
@@ -601,7 +676,7 @@ loop:
 	}
 
 	s.stop()
-	r := buildReport(s, cmdCount, cmdFailures, quitReason)
+	r := buildReport(s, cmdCount, cmdFailures, assertCount, assertFailures, quitReason)
 	if cfg.jsonPath != "" {
 		data, err := json.MarshalIndent(r, "", "  ")
 		if err != nil {

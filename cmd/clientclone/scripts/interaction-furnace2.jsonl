@@ -1,0 +1,11 @@
+// 2026-12-03 — furnace open via `useitem` (explicit held item + block pos).
+{"cmd":"wait","ms":3500}
+{"cmd":"assert","metric":"spawned","op":"==","value":true}
+{"cmd":"command","message":"/give @s oak_log 16"}
+{"cmd":"wait","ms":1500}
+{"cmd":"command","message":"/setblock -27 99 48 furnace"}
+{"cmd":"wait","ms":1500}
+{"cmd":"useitem","action_type":0,"bx":-27,"by":99,"bz":48,"face":1,"held_item":"minecraft:oak_log"}
+{"cmd":"wait","ms":1500}
+{"cmd":"dump"}
+{"cmd":"quit"}

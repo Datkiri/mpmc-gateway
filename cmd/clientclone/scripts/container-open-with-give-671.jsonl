@@ -1,0 +1,10 @@
+// Dec 9 2026 — container-open test with /give first
+// 671 client -> relay -> BDS 1.26.60 (2225). Give player an item, then open workbench.
+{"cmd":"wait","ms":3500}
+{"cmd":"assert","metric":"spawned","op":"==","value":true}
+{"cmd":"command","message":"give @s oak_planks 1"}
+{"cmd":"wait","ms":1000}
+{"cmd":"openworkbench"}
+{"cmd":"wait","ms":1000}
+{"cmd":"dump"}
+{"cmd":"quit"}

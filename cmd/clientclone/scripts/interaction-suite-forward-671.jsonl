@@ -1,0 +1,86 @@
+// 2026-12-04 — FULL LIVE interaction matrix: 671 client -> relay -> BDS 1.26.60 (2225).
+// Covers chat, slash command, movement input, block break/place/use, entity
+// use/attack, container open, 3x3 crafting, inventory slot ops, drop, hotbar,
+// furnace, villager trade. Uses `click` for block interaction, never a raw
+// StartBreak PlayerAction (that standalone form makes BDS 1.26.60 disconnect
+// with an empty Disconnect reason — measured 2026-12-04).
+// Command success is asserted via CommandOutput: give_seen only diffs
+// InventoryContent and misses deliveries carried by other packets.
+{"cmd":"wait","ms":3500}
+{"cmd":"assert","metric":"spawned","op":"==","value":true}
+
+// ===== 1. CHAT =====
+{"cmd":"chat","message":"full interaction matrix 671"}
+{"cmd":"wait","ms":700}
+{"cmd":"assert","metric":"packet_Text","op":">","value":0}
+
+// ===== 2. SLASH COMMAND =====
+{"cmd":"command","message":"/give @s oak_log 64"}
+{"cmd":"wait","ms":1500}
+{"cmd":"assert","metric":"packet_CommandOutput","op":">","value":0}
+
+// ===== 3. PLAYER ACTIONS (jump, drop) =====
+{"cmd":"playeraction","action":8}
+{"cmd":"wait","ms":500}
+{"cmd":"playeraction","action":4,"bx":-26,"by":95,"bz":50}
+{"cmd":"wait","ms":500}
+
+// ===== 4. USE ITEM (click air, attack entity) =====
+{"cmd":"useitem","action_type":1}
+{"cmd":"wait","ms":500}
+{"cmd":"useitem","action_type":3,"entity":1}
+{"cmd":"wait","ms":500}
+
+// ===== 5. ENTITY INTERACT =====
+{"cmd":"entity","action":6}
+{"cmd":"wait","ms":700}
+{"cmd":"entity","action":4,"entity":1}
+{"cmd":"wait","ms":500}
+
+// ===== 6. REAL 3x3 CRAFTING TABLE =====
+{"cmd":"openworkbench"}
+{"cmd":"wait","ms":1500}
+{"cmd":"gridput","slot":0,"count":32,"dst":32,"out":"take"}
+{"cmd":"wait","ms":1500}
+{"cmd":"craft","item":"oak_planks","mode":"craft","count":1,"consume":1,"total":4,"out":"take","grid":32}
+{"cmd":"wait","ms":2000}
+{"cmd":"assert","metric":"craft_responses","op":">","value":0}
+
+// ===== 7. GENERIC SLOT OPS =====
+{"cmd":"slot","src":29,"srcslot":0,"dst":29,"dstslot":5,"count":1,"op":"take"}
+{"cmd":"wait","ms":1000}
+
+// ===== 8. COLLECT + HOTBAR =====
+{"cmd":"collect","count":1}
+{"cmd":"wait","ms":1000}
+{"cmd":"hotbar","slot":1}
+{"cmd":"wait","ms":700}
+{"cmd":"assert","metric":"sent_MobEquipment","op":">","value":0}
+
+// ===== 9. BLOCK RIGHT-CLICK =====
+{"cmd":"click","face":1}
+{"cmd":"wait","ms":1200}
+
+// ===== 10. FURNACE =====
+{"cmd":"command","message":"/setblock ~ ~1 ~ furnace"}
+{"cmd":"wait","ms":1200}
+{"cmd":"click","face":1}
+{"cmd":"wait","ms":1200}
+{"cmd":"command","message":"/give @s oak_log 8"}
+{"cmd":"wait","ms":1200}
+{"cmd":"slot","src":29,"srcslot":0,"dst":2,"dstslot":0,"count":4,"op":"take"}
+{"cmd":"wait","ms":1000}
+{"cmd":"slot","src":29,"srcslot":1,"dst":2,"dstslot":1,"count":4,"op":"take"}
+{"cmd":"wait","ms":2500}
+
+// ===== 11. VILLAGER TRADE =====
+{"cmd":"command","message":"/summon villager ~ ~1 ~"}
+{"cmd":"wait","ms":1500}
+{"cmd":"entity","action":5,"entity":2}
+{"cmd":"wait","ms":1200}
+
+{"cmd":"assert","metric":"decode_errors","op":"==","value":0}
+{"cmd":"assert","metric":"send_errors","op":"==","value":0}
+{"cmd":"assert","metric":"violations","op":"==","value":0}
+{"cmd":"dump"}
+{"cmd":"quit"}

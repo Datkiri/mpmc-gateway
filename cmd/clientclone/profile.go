@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
+	"strconv"
 	"strings"
 
 	"github.com/google/uuid"
@@ -40,6 +41,18 @@ func deterministicInt64(name, salt string) int64 {
 		return 1
 	}
 	return v
+}
+
+// deterministicXUID derives a stable 64-bit XUID from the player name for offline mode.
+// BDS requires a non-empty XUID (64-bit unsigned integer as string) to allow container interactions.
+func deterministicXUID(name string) string {
+	sum := sha256.Sum256([]byte("clientclone/xuid/" + name))
+	// Use first 8 bytes as uint64, ensure non-zero
+	v := binary.BigEndian.Uint64(sum[:8])
+	if v == 0 {
+		v = 1
+	}
+	return strconv.FormatUint(v, 10)
 }
 
 // makeSkin builds a 64x64 RGBA classic skin. The only hard requirement is that
@@ -89,9 +102,20 @@ func makeSkin(name string) []byte {
 // minecraft.Dialer.defaultClientData() fills the remaining fields (ServerAddress,
 // SkinResourcePatch, SkinGeometry, ...) so the JWT chain stays valid.
 func clientData(name string) login.ClientData {
+	return clientDataFor(name, "touch")
+}
+
+// clientDataFor applies the -input-mode A/B choice to the login profile so
+// the device flags agree with the InputMode/InteractionModel on every
+// PlayerAuthInput tick. Unknown modes fall back to touch; run() rejects them.
+func clientDataFor(name string, inputMode string) login.ClientData {
 	skin := makeSkin(name)
 	skinB64 := base64.StdEncoding.EncodeToString(skin)
 	hash := sha256.Sum256(skin)
+	mode := packet.InputModeTouch
+	if inputMode == "mouse" {
+		mode = packet.InputModeMouse
+	}
 
 	return login.ClientData{
 		DeviceModel:                      "WorkBuddy ClientClone",
@@ -100,8 +124,8 @@ func clientData(name string) login.ClientData {
 		ClientRandomID:                   deterministicInt64(name, "random"),
 		SelfSignedID:                     uuidFromName(name, "ssid").String(),
 		LanguageCode:                     "en_US",
-		CurrentInputMode:                 packet.InputModeTouch,
-		DefaultInputMode:                 packet.InputModeTouch,
+		CurrentInputMode:                 mode,
+		DefaultInputMode:                 mode,
 		UIProfile:                        1, // Pocket
 		GUIScale:                         0,
 		MaxViewDistance:                  16,

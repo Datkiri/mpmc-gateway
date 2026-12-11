@@ -6,6 +6,14 @@
 # Runtime artifacts written next to the binary / working directory
 /log/
 hostproto.json
+*.log
+/*-result-*.json
+.serena/
+
+# Local lab binaries rebuilt from source (do not ship in the repo)
+/clientclone.exe
+/xvrelay.exe
+/xvrelay.exe~
 
 # Diagnostic dumps produced by -dumpwire / -dumpsubchunk / -dumpstartgame
 wire-*.bin

@@ -1,0 +1,20 @@
+// 2026-12-02: open a real crafting-table screen from the harness.
+//
+// Every stack request whose destination is a non-inventory container answers 50
+// FailedToValidateDstSlot for the harness, while the live client's identical requests
+// answered 0. The live session had received ContainerOpen packets, so the hypothesis is
+// that those containers only exist while a screen is open. `Interact(OpenInventory)`
+// does NOT open one at 1.21.0, but a real right-click on a crafting table should.
+//
+// The click must echo the block's runtime ID: with BlockRuntimeID=0 (air) the host
+// ignores the interaction, which is why earlier attempts produced no ContainerOpen.
+// `/setblock` makes the host send UpdateBlock, and `click` with no arguments uses it.
+{"cmd":"wait","ms":12000}
+{"cmd":"assert","metric":"spawned","op":"==","value":true}
+{"cmd":"command","message":"/setblock ~2 ~ ~ crafting_table"}
+{"cmd":"wait","ms":1200}
+{"cmd":"blockid"}
+{"cmd":"click"}
+{"cmd":"wait","ms":2500}
+{"cmd":"dump"}
+{"cmd":"quit"}

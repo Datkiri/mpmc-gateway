@@ -1,0 +1,78 @@
+// TASK #21 - FOCUSED LIVE ATTACK-DAMAGE SWEEP (671 client -> relay -> BDS 1.26.60).
+//
+// Goal: isolate which condition gates damage. The decisive signal is cow
+// health in UpdateAttributes (packet 29), not the absence of CriticalHit.
+// `trace id=29 count=8` and `trace id=27 count=8` follow the control damage
+// and every attack so health and ActorEventHurt can be read per stage.
+//
+// Client name MUST be CritSweep; all console staging anchors to that player.
+// Relay: -listen 127.0.0.1:19166 -host-raknet 127.0.0.1:19172 -client-proto 671,685 -host-proto 2225 -audit -dumpc2h 30
+// Launch: clientclone.exe -addr 127.0.0.1:19166 -proto 671 -auto -name CritSweep -console-bridge "/path/to/send.ps1" -json /path/to/bds-console/attack-sweep-671.json -script <this file>
+
+// ===== 1. SPAWN + INVENTORY =====
+{"cmd":"wait","ms":3500}
+{"cmd":"assert","metric":"spawned","op":"==","value":true}
+{"cmd":"dump"}
+{"cmd":"entities"}
+
+// ===== 2. CONTROL: console damage must move cow health =====
+{"cmd":"console","message":"execute at \"CritSweep\" run summon cow ~ ~ ~1"}
+{"cmd":"wait","ms":1500}
+{"cmd":"entities"}
+{"cmd":"dump"}
+{"cmd":"console","message":"execute at \"CritSweep\" run damage @e[type=cow,r=4] 2"}
+{"cmd":"wait","ms":500}
+{"cmd":"trace","id":29,"count":8}
+{"cmd":"trace","id":27,"count":8}
+{"cmd":"dump"}
+
+// ===== 3. FIST ATTACK, POINT-BLANK (cow 1 block ahead) =====
+{"cmd":"console","message":"execute at \"CritSweep\" run summon cow ~ ~ ~1"}
+{"cmd":"wait","ms":1500}
+{"cmd":"entities"}
+{"cmd":"dump"}
+{"cmd":"look","yaw":0,"pitch":0.1}
+{"cmd":"wait","ms":300}
+{"cmd":"attack","entity_name":"cow","hotbar":0}
+{"cmd":"wait","ms":500}
+{"cmd":"trace","id":29,"count":8}
+{"cmd":"trace","id":27,"count":8}
+{"cmd":"dump"}
+
+// ===== 4. SWORD ATTACK (held_item resolves via StartGame item table) =====
+{"cmd":"console","message":"give \"CritSweep\" diamond_sword 1"}
+{"cmd":"wait","ms":1000}
+{"cmd":"hotbar","slot":0}
+{"cmd":"wait","ms":300}
+{"cmd":"console","message":"execute at \"CritSweep\" run summon cow ~ ~ ~1"}
+{"cmd":"wait","ms":1500}
+{"cmd":"entities"}
+{"cmd":"dump"}
+{"cmd":"look","yaw":0,"pitch":0.1}
+{"cmd":"attack","entity_name":"cow","hotbar":0,"held_item":"diamond_sword"}
+{"cmd":"wait","ms":500}
+{"cmd":"trace","id":29,"count":8}
+{"cmd":"trace","id":27,"count":8}
+{"cmd":"dump"}
+
+// ===== 5. JUMP + SWORD ATTACK =====
+{"cmd":"console","message":"execute at \"CritSweep\" run summon cow ~ ~ ~1"}
+{"cmd":"wait","ms":1500}
+{"cmd":"entities"}
+{"cmd":"dump"}
+{"cmd":"hotbar","slot":0}
+{"cmd":"look","yaw":0,"pitch":0.1}
+{"cmd":"jump"}
+{"cmd":"wait","ms":300}
+{"cmd":"attack","entity_name":"cow","hotbar":0,"held_item":"diamond_sword"}
+{"cmd":"wait","ms":500}
+{"cmd":"trace","id":29,"count":8}
+{"cmd":"trace","id":27,"count":8}
+{"cmd":"dump"}
+
+// ===== 6. TRANSPORT HEALTH + EXIT =====
+{"cmd":"assert","metric":"decode_errors","op":"==","value":0}
+{"cmd":"assert","metric":"send_errors","op":"==","value":0}
+{"cmd":"assert","metric":"violations","op":"==","value":0}
+{"cmd":"dump"}
+{"cmd":"quit"}

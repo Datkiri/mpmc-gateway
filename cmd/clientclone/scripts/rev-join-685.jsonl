@@ -1,0 +1,12 @@
+// 2026-12-03 — REVERSE DIRECTION: a 1.21.0 (685) client joins a 1.26.60 (2225) BDS.
+//
+// Until now every measurement was 2225-client -> 685-host. This run flips it: the relay
+// serves the old codec on the client side and speaks 2225 to the host. Nothing here tries
+// to craft or fight; the only question is whether login/spawn/terrain survive at all.
+{"cmd":"wait","ms":18000}
+{"cmd":"assert","metric":"spawned","op":"==","value":true}
+{"cmd":"dump"}
+{"cmd":"chat","message":"hello from a 1.21.0 client"}
+{"cmd":"wait","ms":3000}
+{"cmd":"dump"}
+{"cmd":"quit"}

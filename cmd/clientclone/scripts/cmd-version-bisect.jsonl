@@ -1,0 +1,20 @@
+// Direct at 685: which CommandRequest version does BDS accept?
+// Every line runs the same harmless command, so a success/failure split points
+// at the version byte rather than at the command text.
+{"cmd":"wait","ms":2500}
+{"cmd":"command","message":"time query daytime","version":"0"}
+{"cmd":"wait","ms":700}
+{"cmd":"command","message":"time query daytime","version":"1"}
+{"cmd":"wait","ms":700}
+{"cmd":"command","message":"time query daytime","version":"20"}
+{"cmd":"wait","ms":700}
+{"cmd":"command","message":"time query daytime","version":"40"}
+{"cmd":"wait","ms":700}
+{"cmd":"command","message":"time query daytime","version":"57"}
+{"cmd":"wait","ms":700}
+{"cmd":"trace","id":77,"count":6}
+{"cmd":"command","message":"/give @s oak_log 8","version":"57"}
+{"cmd":"wait","ms":1500}
+{"cmd":"trace","id":77,"count":2}
+{"cmd":"dump"}
+{"cmd":"quit"}

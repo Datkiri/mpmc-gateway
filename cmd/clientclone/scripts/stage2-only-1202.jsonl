@@ -1,0 +1,9 @@
+// 2026-12-02: CraftRecipe + CraftResults only, with -dumpc2h 144, to decode the exact
+// CraftResults body the host rejects.
+{"cmd":"wait","ms":12000}
+{"cmd":"assert","metric":"spawned","op":"==","value":true}
+{"cmd":"command","message":"/give @s oak_log 64"}
+{"cmd":"wait","ms":1500}
+{"cmd":"craft","item":"oak_planks","mode":"craft","count":1,"consume":1,"total":4,"out":"take","grid":31,"stages":2}
+{"cmd":"wait","ms":2500}
+{"cmd":"quit"}

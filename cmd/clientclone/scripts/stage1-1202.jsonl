@@ -1,0 +1,26 @@
+// 2026-12-02: which craft action makes a 1.21.0 host close the session?
+//
+// A 1-action Take nested in PlayerAuthInput is accepted (status 0). The 4-action craft
+// makes the host answer `BinaryStream read() incomplete` (packetID 144) or just close the
+// socket with no ItemStackResponse — so ONE of the four action bodies is encoded in a
+// shape the host does not expect, and the parse runs past the packet.
+//
+// The four actions are: CraftRecipe, CraftResultsDeprecated (the only one carrying a full
+// ItemStack at 685), Consume, Take. `stages` truncates the list, so a run that survives
+// stage N but dies at N+1 names the culprit.
+//
+// Order matters: run 1 (stages=1) first. If it dies, CraftRecipe is the problem. Otherwise
+// the next run continues from there.
+{"cmd":"wait","ms":12000}
+{"cmd":"assert","metric":"spawned","op":"==","value":true}
+{"cmd":"openworkbench"}
+{"cmd":"wait","ms":1200}
+{"cmd":"command","message":"/give @s oak_log 64"}
+{"cmd":"wait","ms":1500}
+{"cmd":"recipes","item":"oak_planks"}
+{"cmd":"gridput","slot":0,"count":32,"dst":32,"out":"take"}
+{"cmd":"wait","ms":1500}
+{"cmd":"craft","item":"oak_planks","mode":"craft","count":1,"consume":1,"total":4,"out":"take","grid":32,"stages":1}
+{"cmd":"wait","ms":2500}
+{"cmd":"dump"}
+{"cmd":"quit"}

@@ -1,0 +1,10 @@
+// Direct at 685: does /give work now, and what bytes does CommandRequest put
+// on the wire? The trace at the end prints post-ConvertFromLatest payloads, so
+// a CommandRequest whose Version field is a bare varint (not a length-prefixed
+// string) proves the 1.21.0 marshal ran.
+{"cmd":"wait","ms":2500}
+{"cmd":"command","message":"/give @s oak_log 8"}
+{"cmd":"wait","ms":1800}
+{"cmd":"trace","count":6}
+{"cmd":"dump"}
+{"cmd":"quit"}

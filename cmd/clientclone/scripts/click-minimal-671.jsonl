@@ -1,0 +1,10 @@
+// Minimal click test: place crafting table at player feet, click immediately
+// 671 client -> relay -> BDS 1.26.60 (2225)
+{"cmd":"wait","ms":3500}
+{"cmd":"assert","metric":"spawned","op":"==","value":true}
+{"cmd":"command","message":"setblock ~ ~ ~ crafting_table destroy"}
+{"cmd":"wait","ms":500}
+{"cmd":"click"}
+{"cmd":"wait","ms":1000}
+{"cmd":"dump"}
+{"cmd":"quit"}
