@@ -6,7 +6,20 @@
 
 Let a **1.26.60 client join a 1.26.33 host**, and let a **1.26.33 client join a 1.26.60 host** —
 without patching the game, without a modified APK, and without everyone installing the same version.
-Thirteen protocol families are selectable. The eight newly integrated historical families have live custom-client coverage against BDS 1.26.60.6; their historical-host paths remain experimental.
+
+> **Current status (2026-12)** — the relay now also covers the **1.20.x family**
+> (`589` / 1.20.0, `594` / 1.20.10, `618` / 1.20.30, `622` / 1.20.40, `630` / 1.20.50,
+> `649` / 1.20.60, `662` / 1.20.70, `671` / 1.20.80) on both legs, plus the
+> headless interaction harness (`cmd/clientclone`) with real attack / use-item /
+> container / craft primitives and Shift+Click bulk-craft splitting. Forward
+> 671→2225 and reverse 649 (BDS 1.20.62) → 2225 have live measurements; see
+> [1.20.x support](#120x-support-2026-12) and
+> [docs/clientclone-agent-prompt.md](docs/clientclone-agent-prompt.md).
+> Remaining live gaps are listed honestly there — container-open on a RakNet
+> BDS, the reverse 589 smoke, and verbose content-log triage are still open.
+
+Thirteen older protocol families are selectable (685–975, 1001, 2168, 2169, 2193, 2225).
+The eight newly integrated historical families have live custom-client coverage against BDS 1.26.60.6; their historical-host paths remain experimental.
 
 It works as a small Go proxy: the client connects to the relay using its own protocol, the relay
 talks to the LAN world using the host's protocol, and packets are re-encoded and block palettes are
@@ -20,9 +33,62 @@ re-mapped in both directions.
 
 Keywords: `minecraft bedrock` · `cross-version` · `crossplay` · `protocol translation` · `protocol translator` ·
 `LAN relay` · `NetherNet` · `RakNet` · `gophertunnel` · `block palette` · `palette remap` ·
-`protocol 2225` / `2193` / `2169` / `2168` / `1001` · `1.26.60` · `1.26.51` · `1.26.45` · `1.26.33` · `proxy` · `Go`
+`protocol 2225` / `2193` / `2169` / `2168` / `1001` / `671` / `649` / `589` · `1.26.60` · `1.21.0` · `1.20.80` · `1.20.0` · `proxy` · `Go`
 
 ---
+
+## 1.20.x support (2026-12)
+
+The relay now accepts the eight **1.20.x** protocol IDs on both the client and
+host legs: `589` (1.20.0), `594` (1.20.10), `618` (1.20.30), `622` (1.20.40),
+`630` (1.20.50), `649` (1.20.60), `662` (1.20.70) and `671` (1.20.80).
+These codecs already existed in the vendored `go-multiversion-sova` tree —
+the work was wiring, per-protocol item/block registries, and tests, not new
+codec code. Full investigation, gap list and phase plan:
+[docs/bedrock-1-20-support-plan.md](docs/bedrock-1-20-support-plan.md).
+
+Measured so far (headless `clientclone`, live BDS):
+
+| Direction | Topology | Result |
+|---|---|---|
+| Forward 1.20.81 (671) | `clientclone -proto 671` → relay → BDS 1.26.60 (2225) | 1568 GameData entries vs 1568 pinned 671, 0 decode/send errors, 0 unknown items, 11/11 assertions |
+| Forward 1.20.60 (649) | `clientclone -proto 649` → relay → BDS 1.26.60 (2225) | 1461 GameData entries vs 1461 pinned 649, 0 decode/send errors, 0 unknown items |
+| Reverse 1.20.62 (649) | BDS 1.20.62 → relay `-host-legacy-auth` → `clientclone -proto 2225` | 2080 GameData entries, 303 LevelChunk / 909 SubChunk, 0 unknown items |
+
+`-host-legacy-auth` is **mandatory** for reverse BDS 1.20 (without it:
+`disconnectionScreen.notAuthenticated`). The 1.20 `StartGame` item table is
+recovered per protocol (`LegacyStartGameItems120`): no
+`ServerID/WorldID/ScenarioID` strings, `bool EditorWorldType` on 589/594, and
+an extra `bool Hardcore` before `Difficulty` on 671. Recovered counts match
+the pinned tables: 1296 / 1328 / 1392 / 1392 / 1461 / 1461 / 1531 / 1568.
+
+Also fixed in this round:
+
+- **671 `ContainerOpen` wire:** the 671 codec now marshals `TriggerType`,
+  `ClientPrediction` and `ClientCooldownState` in inventory transactions
+  (previously dropped/forced); the harness sends
+  `TriggerTypePlayerInput` + `ClientPredictionSuccess`.
+- **Offline identity:** `clientclone` derives a deterministic non-zero XUID
+  from the player name, because BDS 1.26.60 silently ignores container
+  interactions from an empty-XUID identity.
+- **Hashed block resolution:** an unresolvable block hash now errors loudly
+  (`hash 0x… is not in the pinned palette for protocol …`) instead of being
+  silently skipped.
+- **Interaction harness:** real `PlayerAction`, `UseItem` (block/entity/air),
+  `Interact`, slot-request, hotbar-switch and attack (`SwingArm`) primitives,
+  doubled by 2×2 / 3×3 craft-grid and container scripts under
+  `cmd/clientclone/scripts/`. See
+  [docs/clientclone-agent-prompt.md](docs/clientclone-agent-prompt.md) for the
+  command schema, flags, and the measured trap list.
+- **Shift+Click bulk craft:** split into repeated single crafts in
+  `cmd/xvrelay/craft_split.go` (685 has no `NumberOfCrafts`; the count lives
+  in `CraftResults.TimesCrafted`).
+
+Still open (do not claim otherwise): live `ContainerOpen` confirmation on a
+RakNet-capable BDS 1.26.60 (the locally installed 1.26.60.6 build is
+NetherNet-only), the reverse 589 smoke (needs a `server.properties` RakNet
+lab for BDS 1.20.0.01), and verbose content-log triage for texture / Molang /
+sound / missing-icon reports.
 
 ## Why
 
@@ -136,6 +202,14 @@ Protocol IDs, not marketing versions — a build can share a protocol ID and sti
 
 | Protocol | Recognized version aliases | Scope |
 | --- | --- | --- |
+| `589` | 1.20.0 – 1.20.1 | 1.20 client + host (reverse live smoke pending) |
+| `594` | 1.20.10 – 1.20.15 | 1.20 client + host |
+| `618` | 1.20.30 – 1.20.32 | 1.20 client + host |
+| `622` | 1.20.40 – 1.20.41 | 1.20 client + host |
+| `630` | 1.20.50 – 1.20.51 | 1.20 client + host |
+| `649` | 1.20.60 – 1.20.62 | 1.20 client + host (live measured both directions) |
+| `662` | 1.20.70 – 1.20.73 | 1.20 client + host |
+| `671` | 1.20.80 – 1.20.81 | 1.20 client + host (live measured forward) |
 | `748` | 1.21.40, 1.21.41, 1.21.43, 1.21.44 | historical client; host experimental |
 | `766` | 1.21.50 – 1.21.51 | historical client; host experimental |
 | `827` | 1.21.100 – 1.21.102 | historical client; host experimental |
@@ -155,10 +229,10 @@ interchangeable: a Bedrock client refuses a server whose `GameVersion` is older 
 (measured: a 1.26.52 client handed `1.26.50` crashes itself after ~0.3 s), so the relay overrides
 `StartGame.GameVersion` with the client's real string.
 
-Protocol selection is automatic by default: the relay reads the host's protocol from LAN discovery (`ServerData` v5/v6/v7), and if necessary probes `2225 → 2193 → 2169 → 1001 → 2168 → 975 → 944 → 924 → 898 → 844 → 827 → 766 → 748`. Selection availability is not an all-pairs test result; the historical-host paths carry the limitations above.
+Protocol selection is automatic by default: the relay reads the host's protocol from LAN discovery (`ServerData` v5/v6/v7), and if necessary probes `2225 → 2193 → 2169 → 1001 → 2168 → 975 → 944 → 924 → 898 → 844 → 827 → 766 → 748`. Selection availability is not an all-pairs test result; the historical-host paths carry the limitations above. The 1.20.x IDs (`589`–`671`) are selected explicitly with `-client-proto` / `-host-proto` (see [Flags](#flags)).
 
 See [1.26.60 / protocol 2225](#12660--protocol-2225) for what "native" means after the upgrade: the
-engine still translates the twelve non-native selectable families, but its internal palette/item tables now come from
+engine still translates the non-native selectable families, but its internal palette/item tables now come from
 the 2225 snapshot and the `2193` wire is produced by a frozen `v1_26_50` adapter.
 
 ## 1.26.60 / protocol 2225
@@ -323,6 +397,11 @@ Then, with the world already open to LAN:
 # (requires server.properties: transport=raknet)
 ./dist/xvrelay -host-raknet 127.0.0.1:19132 -host-proto 1001 -client-proto auto -listen 127.0.0.1:19164
 
+# 1.20.x lab: older client -> relay -> BDS 1.26.60 (forward), and the reverse
+# against a real BDS 1.20 host (needs -host-legacy-auth; see "1.20.x support").
+./dist/xvrelay -host-raknet 127.0.0.1:19172 -host-proto 2225 -client-proto 671,685 -listen 127.0.0.1:19166 -audit
+./dist/xvrelay -host-raknet 127.0.0.1:19176 -host-proto 649 -host-legacy-auth -client-proto 2225 -listen 127.0.0.1:19166
+
 # CONN-002: advertise on LAN and accept clients over NetherNet/WebRTC instead of
 # RakNet. -listen is ignored; clients find the relay in the LAN world list.
 ./dist/xvrelay -host-raknet 127.0.0.1:19132 -host-proto 1001 -listen-nethernet
@@ -469,8 +548,8 @@ Do **not** "simplify" this back to forwarding the host value — re-run the worl
 | `-listen-nethernet` | off | `CONN-002`: accept clients over NetherNet/WebRTC LAN discovery instead of RakNet; the relay advertises on UDP 7551 through `lansignal` |
 | `-world` | *(auto)* | level name or NetworkID; empty = the only world found |
 | `-timeout` | `20s` | LAN discovery window |
-| `-client-proto` | `auto` | force the client-side protocol (`748`/`766`/`827`/`844`/`898`/`924`/`944`/`975`/`1001`/`2168`/`2169`/`2193`/`2225`); `auto` accepts all thirteen |
-| `-host-proto` | `auto` | force the host-side protocol (`748`/`766`/`827`/`844`/`898`/`924`/`944`/`975`/`1001`/`2168`/`2169`/`2193`/`2225`) |
+| `-client-proto` | `auto` | force the client-side protocol (`589`/`594`/`618`/`622`/`630`/`649`/`662`/`671`/`685`/`712`/`729`/`748`/`766`/`776`/`786`/`800`/`818`/`827`/`844`/`859`/`898`/`924`/`944`/`975`/`1001`/`2168`/`2169`/`2193`/`2225`); `auto` accepts all supported families |
+| `-host-proto` | `auto` | force the host-side protocol (same ID set as `-client-proto`) |
 | `-host-legacy-auth` | `false` | use the legacy offline JWT chain needed by some older BDS hosts (e.g. 1.21.40/1.21.50) that reject the modern self-signed chain |
 | `-host-raknet` | *(off)* | dial the host directly over RakNet (`host:port`), skipping LAN discovery — for a BDS with `transport=raknet` and the self-check harness |
 | `-map-gameplay-items` | `true` | build historical registry-aware codecs (`748`/`766`/`827`/`844`/`898`/`924`/`944`/`975`/`1001`/`2168`/`2169`/`2193`) with `NewWithRegistries` so supported item IDs inside gameplay packets are translated; `false` restores plain `New()` for bisect |
@@ -845,16 +924,26 @@ cmd/xvrelay/nethernet_ingress_test.go  CONN-002 full NetherNet/WebRTC ingress lo
 cmd/xvrelay/relay_deadconn_test.go  connDead() classifies a closed NetherNet/WebRTC destination via its context
 cmd/itemaudit/              offline wire-level audit: logs exactly which items become AIR per protocol + JSON report
 cmd/selfcheck/              independent headless Bedrock client: spawn, packet counters, assertions, JSON report; -lan-join joins over NetherNet LAN discovery; -interactions sends all 15 C2H gameplay families
-cmd/clientclone/            terminal, command-driven Bedrock client (JSON-lines commands, live BDS/relay tests)
+cmd/clientclone/            terminal, command-driven Bedrock client (JSON-lines commands, live BDS/relay tests); full agent guide in docs/clientclone-agent-prompt.md
+cmd/clientclone/behave.go   incoming packet handling, 20 Hz PlayerAuthInput loop, chunk queue, deterministic offline XUID
+cmd/clientclone/commands.go the whole JSONL command schema (join/wait/chat/command/craft/click/attack/…)
+cmd/clientclone/craft.go    ItemStackRequest builders for craft / creative / grid flows
+cmd/clientclone/blockclick.go  openworkbench + real block clicks (TriggerType/ClientPrediction, held-item resolution)
+cmd/clientclone/interact.go PlayerAction / UseItem / Interact / slot-request / hotbar / attack primitives
+cmd/clientclone/console.go  optional BDS stdin-console bridge (-console-bridge) for staging items/blocks live
 cmd/clientclone/items.go    live wire item census: extract all 8 H2C item-stack families, resolve IDs, ITEM_VISIBLE / ITEM_LOST / ITEM_UNKNOWN_ID
-internal/blocktranslate/  block + item palette translation, pinned data, hash lookup
+cmd/clientclone/scripts/    measured JSONL test scripts (join/craft/container/interaction suites, forward + reverse)
+cmd/xvrelay/craft_split.go  Shift+Click bulk-craft split (685/1.20 have no NumberOfCrafts)
+cmd/xvrelay/craft_expand.go craft-request expansion helpers
+internal/blocktranslate/  block + item palette translation, pinned data, hash lookup; 1.20 registries in items.go/registry.go
+internal/versioncodec/    legacy client-codec wrapper recovering StartGame-embedded item tables (incl. 589–671)
 internal/lansignal/       NetherNet LAN discovery on UDP 7551 (world list, signalling address); also the Signaling backend for -listen-nethernet
 internal/lansignal/pong_test.go  MCPE-pong -> binary ServerData conversion + CONNECTREQUEST/RESPONSE signalling round trip
 internal/lansignal/ingress_test.go  Ingress() keeps outbound-dial signals away from the NetherNet listener
 internal/mcport/          Minecraft port detection helpers
 java/                     JVM port of the translation layer — status and scope in java/README.md
-third_party/              pinned forks of go-nethernet (v1.0.26) and gophertunnel (protocol 2225 native)
-docs/                     protocol matrix, block-translation design notes, research notes
+third_party/              pinned forks of go-nethernet (v1.0.26), gophertunnel (protocol 2225 native) and go-multiversion-sova (incl. the 1.20.x codecs 589–671)
+docs/                     protocol matrix, block-translation design notes, research notes, 1.20 support plan + clientclone agent prompt
 ```
 
 ## Building and testing
@@ -1323,10 +1412,14 @@ licensed PolyForm Noncommercial 1.0.0, its desktop app is pinned to protocol `22
 `login.ClientData` with skin, 20 Hz `PlayerAuthInput`, latency echo, resource-pack handshake,
 chunk-radius / subchunk requests, form responses, `SetLocalPlayerAsInitialised` via
 `DoSpawnContext`). The client speaks to the relay's RakNet listener (or to a BDS with `-direct`)
-using this repository's own `1001`/`2168`/`2169`/`2193` codecs.
+using this repository's own codecs, now including the full **1.20.x family**
+(`589`–`671`: pick with `-proto 671` etc.) alongside `685`–`975`, `1001`,
+`2168`, `2169`, `2193` and `2225`.
 
 One JSON command per line, from `-script` or stdin. Every command answers with one JSON line;
-`-json` writes a final report whose assertions fail a broken session.
+`-json` writes a final report whose assertions fail a broken session. The complete
+agent-facing guide (flags, command schema, craft fields, measured traps) is
+[docs/clientclone-agent-prompt.md](docs/clientclone-agent-prompt.md).
 
 ```bash
 make clientclone
@@ -1337,13 +1430,22 @@ make clientclone
 # or drive the four-protocol matrix without editing the script:
 ./dist/clientclone -auto -addr 127.0.0.1:19164 -proto 2193 \
   -script cmd/clientclone/scripts/bds-smoke.jsonl -duration 12s
+# 1.20 forward smoke: 671 client -> relay -> BDS 1.26.60 (see "1.20.x support")
+./dist/clientclone -auto -addr 127.0.0.1:19166 -proto 671 -name Smoke \
+  -script cmd/clientclone/scripts/live-120-smoke.jsonl -json dist/bot-671.json -item-log 0
 ```
 
-Commands: `join`, `wait`, `move`, `look`, `jump`, `sneak`, `sprint`, `chat`, `hotbar`, `form`,
-`assert`, `dump`, `quit`. `assert` supports `>`, `>=`, `<`, `<=`, `==`, `!=` and `contains`
+Commands: `join`, `wait`, `move`, `look`, `jump`, `sneak`, `sprint`, `chat`, `command`,
+`openworkbench`, `hotbar`, `blockid`, `click`, `clickname`, `attack`, `useitem`, `entity`,
+`slot`, `form`, `assert`, `recipes`, `craft`, `creative`, `collect`, `invmove`, `openinv`,
+`gridfill`, `gridlift`, `cursor`, `gridput`, `gridtop`, `console`, `raw`, `trace`, `dump`,
+`quit`. `assert` supports `>`, `>=`, `<`, `<=`, `==`, `!=` and `contains`
 against any metric listed by `dump`. `-auto` joins at startup from `-addr` / `-direct` / `-proto`.
-Bisect flags: `-no-input`, `-no-subchunk`, `-input-flags`, `-nofail`, `-v`. `-item-log N` caps the
-`ITEM_*` stderr lines (default 24, `0` = off, `<0` = all).
+Bisect flags: `-no-input`, `-no-subchunk`, `-input-flags`, `-input-mode touch|mouse`,
+`-console-bridge <send.ps1>`, `-nofail`, `-v`. `-item-log N` caps the
+`ITEM_*` stderr lines (default 24, `0` = off, `<0` = all). `-proto` accepts the
+1.20 IDs as wire-only codecs; `-legacy-auth` switches to the legacy offline JWT
+chain older BDS builds require.
 
 **Bug this client found and verified (2026-11-05).** On a real BDS 1.26.33.1
 (`transport=raknet`) with a `1001` client, the first live run reported `decode_errors=2`,
